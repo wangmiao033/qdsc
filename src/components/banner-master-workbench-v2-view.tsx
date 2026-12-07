@@ -620,8 +620,8 @@ export default function BannerMasterWorkbenchV2View() {
   }
 
   const missingGroupsSorted = useMemo(
-    () => groupRows.filter(row => !row.source).sort((a, b) => b.sizes.length - a.sizes.length),
-    [groupRows]
+    () => MASTER_GROUPS.filter(group => !sourceByGroup.has(group.id)).sort((a, b) => b.sizes.length - a.sizes.length),
+    [sourceByGroup]
   )
 
   const runAiBannerFission = async () => {
@@ -641,7 +641,7 @@ export default function BannerMasterWorkbenchV2View() {
     if (isAiFissionRunning) return
 
     setIsAiFissionRunning(true)
-    setAiFissionProgress({ done: 0, total: targets.length, currentLabel: targets[0].group.master })
+    setAiFissionProgress({ done: 0, total: targets.length, currentLabel: targets[0].master })
 
     const generatedFiles: File[] = []
     const errors: string[] = []
@@ -653,14 +653,14 @@ export default function BannerMasterWorkbenchV2View() {
       while (cursor < targets.length) {
         const idx = cursor
         cursor += 1
-        const row = targets[idx]
-        const [width, height] = row.group.master.split('x').map(Number)
-        setAiFissionProgress(prev => ({ ...prev, currentLabel: `${row.group.code} ${row.group.master}` }))
+        const group = targets[idx]
+        const [width, height] = group.master.split('x').map(Number)
+        setAiFissionProgress(prev => ({ ...prev, currentLabel: `${group.code} ${group.master}` }))
 
         try {
           const form = new FormData()
           form.append('image', seedFile)
-          form.append('prompt', buildBannerMasterPrompt(row.group, width, height))
+          form.append('prompt', buildBannerMasterPrompt(group, width, height))
           form.append('width', String(width))
           form.append('height', String(height))
           if (aiApiKey.trim()) {
@@ -681,9 +681,9 @@ export default function BannerMasterWorkbenchV2View() {
           for (let i = 0; i < binary.length; i += 1) {
             bytes[i] = binary.charCodeAt(i)
           }
-          generatedFiles.push(new File([bytes], `${row.group.code}_${row.group.master}.png`, { type: 'image/png' }))
+          generatedFiles.push(new File([bytes], `${group.code}_${group.master}.png`, { type: 'image/png' }))
         } catch (error) {
-          errors.push(`${row.group.master}: ${error instanceof Error ? error.message : '失败'}`)
+          errors.push(`${group.master}: ${error instanceof Error ? error.message : '失败'}`)
         } finally {
           doneCount += 1
           setAiFissionProgress(prev => ({ ...prev, done: doneCount }))
