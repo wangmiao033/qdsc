@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useToast } from '@/hooks/use-toast'
 import JSZip from 'jszip'
 import { saveAs } from 'file-saver'
+import { IconBadgeBatchView } from '@/components/icon-badge-batch-view'
 
 // ========== Types ==========
 interface UploadedFile {
@@ -984,29 +985,62 @@ export default function IconCropView() {
 
   // Preview file
   const previewFile = files.find(f => f.id === previewFileId)
+  const [activeTab, setActiveTab] = useState<'crop' | 'badge'>('crop')
 
   return (
     <div className="p-4 space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2">
             <Crop className="h-5 w-5 text-primary" />
-            Icon 裁剪
+            Icon 工作台
           </h2>
-          <p className="text-xs text-muted-foreground">上传图标，自动去除透明/白色边框，批量输出多尺寸</p>
+          <p className="text-xs text-muted-foreground">
+            {activeTab === 'crop'
+              ? '上传图标，自动去除透明/白色边框，批量输出多尺寸'
+              : '上传 Icon 底图，一键批量叠加多渠道透明角标并打包导出'}
+          </p>
         </div>
-        {files.length > 0 && (
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('crop')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                activeTab === 'crop'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Crop className="h-3.5 w-3.5" />
+              Icon 裁剪
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('badge')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                activeTab === 'badge'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              批量加角标
+            </button>
+          </div>
+          {activeTab === 'crop' && files.length > 0 && (
             <Badge variant="secondary" className="text-xs">
               {selectedFiles.length} 图 / {selectedSizeOptions.length} 尺寸 / {totalOutput} 输出
               {outputPlan.duplicates.length > 0 && ` / 跳过 ${outputPlan.duplicates.length} 重复`}
             </Badge>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {files.length === 0 ? (
+      {activeTab === 'badge' ? (
+        <IconBadgeBatchView />
+      ) : files.length === 0 ? (
         /* ========== Empty State ========== */
         <Card className="p-8">
           <div
