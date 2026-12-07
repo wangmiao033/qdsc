@@ -50,7 +50,7 @@ const PRESET_BADGES: Array<{ id: string; name: string; url: string }> = [
   { id: 'preset-dangle', name: '当乐', url: '/icon-badges/dangle.png' },
   { id: 'preset-xiao7', name: '小7', url: '/icon-badges/xiao7.png' },
   { id: 'preset-tianyuyou', name: '天宇游（曼巴）', url: '/icon-badges/tianyuyou.png' },
-  { id: 'preset-corner-br', name: '右下角角标', url: '/icon-badges/corner-br.png' },
+  { id: 'preset-corner-br', name: '虫虫', url: '/icon-badges/corner-br.png' },
 ]
 
 const QUICK_SIZES = [1024, 512, 256, 192, 144, 114, 96, 72, 48]
@@ -149,6 +149,72 @@ function compositeIconWithBadge(
   return canvas
 }
 
+function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), mime, quality))
+}
+
+// 将 Canvas 导出为不超过 maxKB 的 Blob（PNG 通过渐进降色深保留透明通道压缩，JPG/WebP 通过降质量压缩）
+async function exportCanvasWithLimit(
+  canvas: HTMLCanvasElement,
+  format: OutputFormat,
+  maxKB: number | null
+): Promise<Blob | null> {
+  const mime = format === 'jpeg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png'
+  const first = await canvasToBlob(canvas, mime, 0.95)
+  if (!first || !maxKB || maxKB <= 0 || first.size <= maxKB * 1024) {
+    return first
+  }
+
+  const limitBytes = maxKB * 1024
+
+  if (format === 'jpeg' || format === 'webp') {
+    let low = 0.2
+    let high = 0.92
+    let best: Blob = first
+    for (let i = 0; i < 6; i++) {
+      const mid = (low + high) / 2
+      const b = await canvasToBlob(canvas, mime, mid)
+      if (!b) break
+      if (b.size <= limitBytes) {
+        best = b
+        low = mid
+      } else {
+        high = mid
+      }
+    }
+    return best
+  }
+
+  // PNG：通过渐进色彩量化（减少色阶位数，保留完整 Alpha 透明圆角）大幅减小 PNG 体积
+  const steps = [16, 24, 32, 42, 56, 72]
+  let best: Blob = first
+  const ctx = canvas.getContext('2d')!
+  const origData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+
+  for (const step of steps) {
+    const tmp = document.createElement('canvas')
+    tmp.width = canvas.width
+    tmp.height = canvas.height
+    const tctx = tmp.getContext('2d')!
+    const imgData = new ImageData(new Uint8ClampedArray(origData.data), canvas.width, canvas.height)
+    const d = imgData.data
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue
+      d[i] = Math.min(255, Math.round(d[i] / step) * step)
+      d[i + 1] = Math.min(255, Math.round(d[i + 1] / step) * step)
+      d[i + 2] = Math.min(255, Math.round(d[i + 2] / step) * step)
+      d[i + 3] = d[i + 3] > 240 ? 255 : d[i + 3] < 15 ? 0 : Math.round(d[i + 3] / 32) * 32
+    }
+    tctx.putImageData(imgData, 0, 0)
+    const b = await canvasToBlob(tmp, 'image/png')
+    if (b) {
+      if (b.size < best.size) best = b
+      if (b.size <= limitBytes) return b
+    }
+  }
+  return best
+}
+
 export function IconBadgeBatchView() {
   const { toast } = useToast()
   const iconInputRef = useRef<HTMLInputElement>(null)
@@ -174,8 +240,24 @@ export function IconBadgeBatchView() {
   const [selectedSizes, setSelectedSizes] = useState<number[]>([512])
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('png')
   const [zipMode, setZipMode] = useState<ZipMode>('flat')
+  const [enableMaxKB, setEnableMaxKB] = useState<boolean>(false)
+  const [maxKB, setMaxKB] = useState<number>(100)
   const [isExporting, setIsExporting] = useState<boolean>(false)
   const [previewMap, setPreviewMap] = useState<Record<string, string>>({})
+
+  const applyChongchongPreset = () => {
+    setBadges((prev) =>
+      prev.map((b) => ({ ...b, selected: b.id === 'preset-corner-br' }))
+    )
+    setOverlayMode('full')
+    setUseOriginalSize(false)
+    setSelectedSizes([512, 256])
+    setRadiusPct(18)
+    setOutputFormat('png')
+    setEnableMaxKB(true)
+    setMaxKB(100)
+    toast({ title: '已切换为虫虫规范预设（512/256、18%圆角、PNG ≤100KB）' })
+  }
 
   // 加载内置角标图片
   useEffect(() => {
@@ -310,7 +392,7 @@ export function IconBadgeBatchView() {
     )
   }
 
-  const handleDownloadSingle = (badge: BadgeItem) => {
+  const handleDownloadSingle = async (badge: BadgeItem) => {
     if (!activeIcon || !badge.img) return
     const targetSize = useOriginalSize
       ? Math.max(activeIcon.width, activeIcon.height)
@@ -323,17 +405,10 @@ export function IconBadgeBatchView() {
       radiusPct,
       format: outputFormat,
     })
-    const mime =
-      outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png'
     const ext = outputFormat === 'jpeg' ? 'jpg' : outputFormat
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return
-        saveAs(blob, `${badge.name}_${targetSize}x${targetSize}.${ext}`)
-      },
-      mime,
-      0.95
-    )
+    const blob = await exportCanvasWithLimit(canvas, outputFormat, enableMaxKB ? maxKB : null)
+    if (!blob) return
+    saveAs(blob, `${badge.name}_${targetSize}x${targetSize}.${ext}`)
   }
 
   const handleExportZip = async () => {
@@ -374,8 +449,10 @@ export function IconBadgeBatchView() {
               radiusPct,
               format: outputFormat,
             })
-            const blob = await new Promise<Blob | null>((resolve) =>
-              canvas.toBlob((b) => resolve(b), mime, 0.95)
+            const blob = await exportCanvasWithLimit(
+              canvas,
+              outputFormat,
+              enableMaxKB ? maxKB : null
             )
             if (!blob) continue
 
@@ -664,6 +741,43 @@ export function IconBadgeBatchView() {
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
+
+              <div className="space-y-2 p-2.5 rounded-md bg-muted/40 border">
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enableMaxKB}
+                      onChange={(e) => setEnableMaxKB(e.target.checked)}
+                      className="rounded"
+                    />
+                    <span>限制单张体积上限（自动压缩）</span>
+                  </label>
+                  {enableMaxKB && (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={20}
+                        max={2048}
+                        value={maxKB}
+                        onChange={(e) => setMaxKB(Math.max(20, Number(e.target.value) || 100))}
+                        className="w-16 h-6 px-1.5 text-xs rounded border bg-background text-right"
+                      />
+                      <span className="text-[11px] text-muted-foreground">KB</span>
+                    </div>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full h-7 text-xs"
+                  onClick={applyChongchongPreset}
+                >
+                  <Sparkles className="w-3.5 h-3.5 mr-1 text-red-500" />
+                  一键套用「虫虫」规范（512/256 · 18%圆角 · ≤100KB）
+                </Button>
               </div>
 
               <Button
