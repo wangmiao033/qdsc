@@ -847,28 +847,26 @@ export default function StoreScreenshotCropView() {
       )}
 
       {/* 紧凑母版工具条 */}
-      <div className="rounded-2xl border border-border/70 bg-card/80 backdrop-blur-sm px-4 py-3 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+      <div className="rounded-2xl border border-border/70 bg-card/80 backdrop-blur-sm px-4 py-2.5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
-            <Badge variant="outline" className="h-6 text-[11px] font-medium shrink-0 bg-muted/40">
-              当前母版
-            </Badge>
-            <div className="w-full sm:w-[360px] max-w-full">
+            <span className="text-xs font-medium text-muted-foreground shrink-0">当前母版</span>
+            <div className="w-full sm:w-[280px] max-w-full">
               <Select value={effectiveMasterKey} onValueChange={selectMaster}>
                 <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                  <SelectValue />
+                  <SelectValue className="truncate" />
                 </SelectTrigger>
                 <SelectContent>
-                  <div className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground">横版商店五图母版裁剪</div>
+                  <div className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground">横版母版</div>
                   {landscapeMasters.map(master => (
                     <SelectItem key={master.master} value={master.master} className="text-xs">
-                      {formatStoreMasterLabel(master)}
+                      {master.code} · {master.master} {master.label}
                     </SelectItem>
                   ))}
-                  <div className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground">竖版商店五图母版裁剪</div>
+                  <div className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground">竖版母版</div>
                   {portraitMasters.map(master => (
                     <SelectItem key={master.master} value={master.master} className="text-xs">
-                      {formatStoreMasterLabel(master)}
+                      {master.code} · {master.master} {master.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -885,32 +883,12 @@ export default function StoreScreenshotCropView() {
             >
               自动匹配
             </Button>
-            {masterScope === 'auto' && autoMatchedMaster && referenceSource && (
-              <span className="text-[11px] text-muted-foreground hidden xl:inline">
-                参考图1 {referenceSource.width}×{referenceSource.height}
-              </span>
-            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            {activeMasterSizes.map(size => (
-              <button
-                key={size.key}
-                type="button"
-                onClick={() => setActiveSizeKey(size.key)}
-                className={cn(
-                  'font-mono text-[11px] px-2 py-0.5 rounded-md border transition-all',
-                  activeSizeKey === size.key
-                    ? 'bg-foreground text-background border-foreground shadow-xs'
-                    : 'bg-muted/40 border-border/70 text-muted-foreground hover:text-foreground hover:border-foreground/40'
-                )}
-              >
-                {size.key}
-              </button>
-            ))}
-            <span className="text-xs text-muted-foreground pl-2 border-l border-border/60 ml-1">
-              共 <span className="font-semibold text-foreground tabular-nums">{currentOutputCount}</span> 张
-            </span>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+            <span>覆盖 <span className="font-semibold text-foreground tabular-nums">{activeMasterSizes.length}</span> 个尺寸</span>
+            <span className="h-3.5 w-px bg-border" />
+            <span>预计输出 <span className="font-semibold text-foreground tabular-nums">{currentOutputCount}</span> 张</span>
           </div>
         </div>
       </div>
@@ -1086,21 +1064,6 @@ export default function StoreScreenshotCropView() {
                   </div>
                 )
               })}
-
-              <div className="flex items-stretch divide-x divide-border rounded-lg border bg-muted/20 text-center text-xs">
-                <div className="flex-1 py-2">
-                  <div className="text-base font-semibold tabular-nums">{uploadedCount}/{STORE_SLOT_COUNT}</div>
-                  <div className="text-[10px] text-muted-foreground">已上传</div>
-                </div>
-                <div className="flex-1 py-2">
-                  <div className="text-base font-semibold tabular-nums">{activeMasterSizes.length}</div>
-                  <div className="text-[10px] text-muted-foreground">当前母版尺寸</div>
-                </div>
-                <div className="flex-1 py-2">
-                  <div className="text-base font-semibold tabular-nums">{currentOutputCount}</div>
-                  <div className="text-[10px] text-muted-foreground">预计输出</div>
-                </div>
-              </div>
             </CardContent>
           </Card>
 
