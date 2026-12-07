@@ -61,14 +61,15 @@ import { useToast } from '@/hooks/use-toast'
 type MasterScope = 'auto' | 'manual'
 type GenerateMode = 'current' | 'all'
 
-const PREVIEW_MAX = 280
+const PREVIEW_MAX = 400
+const THUMB_MAX = 220
 
-function getPreviewCanvasSize(targetW: number, targetH: number) {
+function getPreviewCanvasSize(targetW: number, targetH: number, maxDim = PREVIEW_MAX) {
   const ratio = targetW / targetH
   if (ratio >= 1) {
-    return { width: PREVIEW_MAX, height: Math.round(PREVIEW_MAX / ratio) }
+    return { width: maxDim, height: Math.round(maxDim / ratio) }
   }
-  return { width: Math.round(PREVIEW_MAX * ratio), height: PREVIEW_MAX }
+  return { width: Math.round(maxDim * ratio), height: maxDim }
 }
 
 function CropPreviewCanvas({
@@ -649,69 +650,64 @@ export default function StoreScreenshotCropView() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1680px] px-4 py-5 space-y-5 min-[1440px]:px-6">
-      <div className="flex items-center justify-between gap-4 border-b border-border/60 pb-4">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight flex items-center gap-2">
-            <Smartphone className="h-5 w-5" />
-            商店五图母版裁剪
-          </h2>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Store Screenshot 五图 · 独立 {STORE_SCREENSHOT_MASTERS.length} 套母版（非 Banner）· 默认按当前母版生成
-          </p>
+    <div className="mx-auto w-full max-w-[1680px] px-4 py-4 space-y-4 min-[1440px]:px-6">
+      {/* 顶部标题与快捷工具栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="h-9 w-9 rounded-xl bg-foreground text-background flex items-center justify-center shadow-sm shrink-0">
+            <Smartphone className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-semibold tracking-tight leading-tight">
+              商店五图母版裁剪
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              独立 {STORE_SCREENSHOT_MASTERS.length} 套母版 · 严格原图安全线裁剪 · 批量一键打包
+            </p>
+          </div>
         </div>
-        <Button variant="outline" size="sm" className="h-8 rounded-lg" onClick={resetAll} disabled={uploadedCount === 0 && outputs.length === 0}>
-          <RefreshCw className="h-3.5 w-3.5 mr-1" />
-          重置
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs rounded-lg"
+            onClick={() => void downloadSafeZoneGuide()}
+          >
+            <Download className="h-3.5 w-3.5 mr-1.5" />
+            下载安全线模板
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs rounded-lg"
+            onClick={resetAll}
+            disabled={uploadedCount === 0 && outputs.length === 0}
+          >
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+            重置
+          </Button>
+        </div>
       </div>
 
       {outputsStale && outputs.length > 0 && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">裁剪参数已调整，请重新生成以更新导出文件</span>
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs">
+          <span className="text-amber-800 dark:text-amber-300 font-medium">裁剪参数已调整，请重新生成以更新导出文件</span>
           <Button size="sm" className="h-7 text-xs rounded-lg" onClick={() => void runGenerate(lastGenerateMode)}>
             重新生成
           </Button>
         </div>
       )}
 
-      <Card className="rounded-xl border border-border/80 shadow-sm">
-        <CardHeader className="px-4 pt-4 pb-2">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <CardTitle className="text-sm font-medium">母版分类（Store Screenshot）</CardTitle>
-              <CardDescription className="text-xs">
-                当前匹配：
-                <span className="font-medium text-foreground">{formatStoreMasterLabel(activeMaster)}</span>
-                {masterScope === 'auto' && autoMatchedMaster && (
-                  <span className="text-muted-foreground"> · 自动（参考图1 {referenceSource?.width}×{referenceSource?.height}）</span>
-                )}
-                {masterScope === 'manual' && (
-                  <span className="text-muted-foreground"> · 手动选择</span>
-                )}
-              </CardDescription>
-            </div>
-            <div className="flex flex-wrap gap-2 shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn(
-                  'h-8 text-xs rounded-lg',
-                  masterScope === 'auto' && 'bg-foreground text-background border-foreground hover:bg-foreground/90 hover:text-background'
-                )}
-                onClick={enableAutoMaster}
-              >
-                自动匹配
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="px-4 pb-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2 items-end">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">切换 Store 母版（非 Banner）</Label>
+      {/* 紧凑母版工具条 */}
+      <div className="rounded-2xl border border-border/70 bg-card/80 backdrop-blur-sm px-4 py-3 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+            <Badge variant="outline" className="h-6 text-[11px] font-medium shrink-0 bg-muted/40">
+              当前母版
+            </Badge>
+            <div className="w-full sm:w-[360px] max-w-full">
               <Select value={effectiveMasterKey} onValueChange={selectMaster}>
-                <SelectTrigger className="h-8 text-xs rounded-lg">
+                <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -730,19 +726,46 @@ export default function StoreScreenshotCropView() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="text-xs text-muted-foreground sm:text-right pb-1">
-              本母版输出 <span className="font-semibold text-foreground tabular-nums">{currentOutputCount}</span> 张
-            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn(
+                'h-8 text-xs rounded-lg shrink-0',
+                masterScope === 'auto' && 'bg-foreground text-background border-foreground hover:bg-foreground/90 hover:text-background'
+              )}
+              onClick={enableAutoMaster}
+            >
+              自动匹配
+            </Button>
+            {masterScope === 'auto' && autoMatchedMaster && referenceSource && (
+              <span className="text-[11px] text-muted-foreground hidden xl:inline">
+                参考图1 {referenceSource.width}×{referenceSource.height}
+              </span>
+            )}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {activeMasterSizes.map(size => (
-              <Badge key={size.key} variant="secondary" className="text-[10px] font-mono px-1.5">
+              <button
+                key={size.key}
+                type="button"
+                onClick={() => setActiveSizeKey(size.key)}
+                className={cn(
+                  'font-mono text-[11px] px-2 py-0.5 rounded-md border transition-all',
+                  activeSizeKey === size.key
+                    ? 'bg-foreground text-background border-foreground shadow-xs'
+                    : 'bg-muted/40 border-border/70 text-muted-foreground hover:text-foreground hover:border-foreground/40'
+                )}
+              >
                 {size.key}
-              </Badge>
+              </button>
             ))}
+            <span className="text-xs text-muted-foreground pl-2 border-l border-border/60 ml-1">
+              共 <span className="font-semibold text-foreground tabular-nums">{currentOutputCount}</span> 张
+            </span>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 gap-5 min-[1440px]:grid-cols-[320px_minmax(0,1fr)]">
         <div className="space-y-4 min-[1440px]:sticky min-[1440px]:top-4 min-[1440px]:self-start">
@@ -990,11 +1013,16 @@ export default function StoreScreenshotCropView() {
         </div>
 
         <div className="space-y-4 min-w-0">
-          <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-2">
-            <Card className="rounded-xl border border-border/80 shadow-sm">
-              <CardHeader className="px-4 pt-4 pb-2">
+          <div className="grid grid-cols-1 gap-4 min-[1280px]:grid-cols-[minmax(360px,440px)_minmax(0,1fr)]">
+            <Card className="rounded-2xl border border-border/70 shadow-sm overflow-hidden flex flex-col">
+              <CardHeader className="px-4 pt-3.5 pb-2.5 border-b border-border/50 bg-muted/20">
                 <div className="flex items-center justify-between gap-2">
-                  <CardTitle className="text-sm font-medium">单图裁剪调整</CardTitle>
+                  <div>
+                    <CardTitle className="text-sm font-semibold">单图裁剪工作台</CardTitle>
+                    <CardDescription className="text-[11px] mt-0.5">
+                      图{activeSlot} · {STORE_SCREENSHOT_SLOTS.find(s => s.index === activeSlot)?.description} · {activeSize.key}
+                    </CardDescription>
+                  </div>
                   <div className="flex items-center gap-2">
                     <Label htmlFor="store-safe-zone-toggle" className="text-[11px] text-muted-foreground flex items-center gap-1 cursor-pointer">
                       <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
@@ -1007,15 +1035,17 @@ export default function StoreScreenshotCropView() {
                     />
                   </div>
                 </div>
-                <CardDescription className="text-xs">
-                  {STORE_SCREENSHOT_SLOTS.find(s => s.index === activeSlot)?.description}
-                  · 预览比例 {activeSize.key} · 拖动平移 · 滑块缩放
-                </CardDescription>
               </CardHeader>
-              <CardContent className="px-4 pb-4 space-y-3">
+              <CardContent className="p-4 space-y-3.5 flex-1 flex flex-col justify-between">
                 {activeSource && activeSafeZone ? (
                   <>
-                    <div className="flex justify-center">
+                    <div
+                      className="flex items-center justify-center rounded-xl bg-zinc-950 p-4 min-h-[432px] border border-zinc-800/80 shadow-inner"
+                      style={{
+                        backgroundImage: 'radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)',
+                        backgroundSize: '16px 16px',
+                      }}
+                    >
                       <CropPreviewCanvas
                         source={activeSource}
                         target={activeSize}
@@ -1025,131 +1055,142 @@ export default function StoreScreenshotCropView() {
                         onAdjustChange={next => setSlotAdjust(activeSlot, next)}
                       />
                     </div>
-                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-[11px] space-y-1">
-                      <div className="font-medium text-foreground flex items-center justify-between">
-                        <span>当前母版组公共安全区</span>
-                        <span className="font-mono text-emerald-700 dark:text-emerald-400">
-                          {Math.round(activeSafeZone.sourceRect.sw)}×{Math.round(activeSafeZone.sourceRect.sh)} px
-                        </span>
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-[11px] space-y-1">
+                        <div className="font-medium text-foreground flex items-center justify-between">
+                          <span>公共安全区（严格原图不补边）</span>
+                          <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                            {Math.round(activeSafeZone.sourceRect.sw)}×{Math.round(activeSafeZone.sourceRect.sh)} px
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-muted-foreground leading-relaxed">
+                          相对原图裁切：上 {Math.round(activeSafeZone.trimRatio.top * 100)}% · 下 {Math.round(activeSafeZone.trimRatio.bottom * 100)}% · 左 {Math.round(activeSafeZone.trimRatio.left * 100)}% · 右 {Math.round(activeSafeZone.trimRatio.right * 100)}%
+                        </p>
                       </div>
-                      <p className="text-[10px] text-muted-foreground leading-relaxed">
-                        严格原图裁剪不补边 · 相对原图裁切：上 {Math.round(activeSafeZone.trimRatio.top * 100)}% / 下 {Math.round(activeSafeZone.trimRatio.bottom * 100)}% / 左 {Math.round(activeSafeZone.trimRatio.left * 100)}% / 右 {Math.round(activeSafeZone.trimRatio.right * 100)}%（绿框内文字与主体在同组所有尺寸中均不会被切）
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs rounded-lg"
-                        onClick={() => setSlotAdjust(activeSlot, DEFAULT_STORE_CROP_ADJUST)}
-                      >
-                        <Maximize2 className="h-3.5 w-3.5 mr-1" />
-                        居中复位
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs rounded-lg"
-                        onClick={syncAdjustToAllSlots}
-                      >
-                        <Copy className="h-3.5 w-3.5 mr-1" />
-                        同步到五图
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs rounded-lg"
-                        onClick={() => void downloadSafeZoneGuide()}
-                      >
-                        <Download className="h-3.5 w-3.5 mr-1" />
-                        下载安全线参考图
-                      </Button>
-                    </div>
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between text-xs">
-                        <Label className="text-muted-foreground flex items-center gap-1"><ZoomIn className="h-3 w-3" />缩放</Label>
-                        <span className="font-mono">{activeAdjust.zoom.toFixed(2)}×</span>
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between text-xs">
+                          <Label className="text-muted-foreground flex items-center gap-1"><ZoomIn className="h-3 w-3" />缩放</Label>
+                          <span className="font-mono text-foreground">{activeAdjust.zoom.toFixed(2)}×</span>
+                        </div>
+                        <Slider
+                          value={[activeAdjust.zoom]}
+                          min={1}
+                          max={3}
+                          step={0.01}
+                          onValueChange={([zoom]) => setSlotAdjust(activeSlot, { zoom })}
+                        />
                       </div>
-                      <Slider
-                        value={[activeAdjust.zoom]}
-                        min={1}
-                        max={3}
-                        step={0.01}
-                        onValueChange={([zoom]) => setSlotAdjust(activeSlot, { zoom })}
-                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs rounded-lg"
+                          onClick={() => setSlotAdjust(activeSlot, DEFAULT_STORE_CROP_ADJUST)}
+                        >
+                          <Maximize2 className="h-3.5 w-3.5 mr-1.5" />
+                          居中复位
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs rounded-lg"
+                          onClick={syncAdjustToAllSlots}
+                        >
+                          <Copy className="h-3.5 w-3.5 mr-1.5" />
+                          同步到五图
+                        </Button>
+                      </div>
                     </div>
                   </>
                 ) : (
-                  <div className="py-12 text-center space-y-3">
-                    <div className="text-sm text-muted-foreground">请先上传该槽位图片</div>
+                  <div className="flex-1 flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 py-20 text-center space-y-3">
+                    <div className="text-sm text-muted-foreground">请先在左侧上传母版图片</div>
                     <Button
                       variant="outline"
                       size="sm"
                       className="h-8 text-xs rounded-lg"
                       onClick={() => void downloadSafeZoneGuide()}
                     >
-                      <Download className="h-3.5 w-3.5 mr-1" />
-                      下载当前母版（{activeMaster.master}）安全线参考图
+                      <Download className="h-3.5 w-3.5 mr-1.5" />
+                      下载 {activeMaster.master} 安全线参考图
                     </Button>
                   </div>
                 )}
               </CardContent>
             </Card>
 
-            <Card className="rounded-xl border border-border/80 shadow-sm">
-              <CardHeader className="px-4 pt-4 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  目标尺寸（当前母版 {activeMasterSizes.length} / 全部 {STORE_OUTPUT_SIZES.length}）
-                </CardTitle>
-                <CardDescription className="text-xs">仅显示当前母版覆盖尺寸 · 点击预览五图效果</CardDescription>
-              </CardHeader>
-              <CardContent className="px-4 pb-4">
-                <div className="flex flex-wrap gap-1.5">
-                  {activeMasterSizes.map(size => (
-                    <button
-                      key={size.key}
-                      type="button"
-                      onClick={() => setActiveSizeKey(size.key)}
-                      className={cn(
-                        'font-mono text-[11px] px-2 py-1 rounded-md border transition-colors',
-                        activeSizeKey === size.key
-                          ? 'bg-foreground text-background border-foreground'
-                          : 'border-border hover:border-foreground/40'
-                      )}
-                    >
-                      {size.key}
-                    </button>
-                  ))}
+            <Card className="rounded-2xl border border-border/70 shadow-sm overflow-hidden flex flex-col">
+              <CardHeader className="px-4 pt-3.5 pb-2.5 border-b border-border/50 bg-muted/20">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm font-semibold">
+                      五图实景预览墙 · {activeSize.key}
+                    </CardTitle>
+                    <CardDescription className="text-[11px] mt-0.5">
+                      点击任意卡片切换微调 · 当前母版覆盖 {activeMasterSizes.length} 个尺寸
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {activeMasterSizes.map(size => (
+                      <button
+                        key={size.key}
+                        type="button"
+                        onClick={() => setActiveSizeKey(size.key)}
+                        className={cn(
+                          'font-mono text-[10px] px-2 py-0.5 rounded-md border transition-colors',
+                          activeSizeKey === size.key
+                            ? 'bg-foreground text-background border-foreground'
+                            : 'bg-background border-border hover:border-foreground/40'
+                        )}
+                      >
+                        {size.key}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="mt-4 space-y-3">
-                  <p className="text-xs font-medium">{activeSize.key} 五图预览</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {STORE_SCREENSHOT_SLOTS.map(meta => {
-                      const source = slots[meta.index]
-                      if (!source) {
-                        return (
-                          <div key={meta.index} className="rounded-lg border border-dashed p-3 text-center text-[10px] text-muted-foreground">
-                            {meta.fileName} 未上传
-                          </div>
-                        )
-                      }
-                      const adjust = adjusts[meta.index] || DEFAULT_STORE_CROP_ADJUST
+              </CardHeader>
+              <CardContent className="p-4 flex-1 flex flex-col justify-center">
+                <div className="grid grid-cols-2 sm:grid-cols-3 min-[1440px]:grid-cols-5 gap-2.5">
+                  {STORE_SCREENSHOT_SLOTS.map(meta => {
+                    const source = slots[meta.index]
+                    if (!source) {
                       return (
                         <button
                           key={meta.index}
                           type="button"
-                          className={cn(
-                            'rounded-lg border overflow-hidden text-left transition-colors',
-                            activeSlot === meta.index ? 'border-foreground ring-1 ring-foreground' : 'border-border/80'
-                          )}
-                          onClick={() => setActiveSlot(meta.index)}
+                          onClick={() => openPicker(meta.index)}
+                          className="rounded-xl border border-dashed border-border/80 bg-muted/20 hover:bg-muted/40 transition-colors p-4 min-h-[180px] flex flex-col items-center justify-center gap-1.5 text-[11px] text-muted-foreground"
                         >
-                          <SizePreviewThumb source={source} size={activeSize} adjust={adjust} />
-                          <div className="px-1.5 py-1 text-[9px] truncate">{meta.fileName} {meta.description}</div>
+                          <ImagePlus className="h-4 w-4 opacity-60" />
+                          <span>{meta.fileName} 未上传</span>
                         </button>
                       )
-                    })}
-                  </div>
+                    }
+                    const adjust = adjusts[meta.index] || DEFAULT_STORE_CROP_ADJUST
+                    return (
+                      <button
+                        key={meta.index}
+                        type="button"
+                        className={cn(
+                          'group rounded-xl border overflow-hidden text-left transition-all bg-card shadow-xs hover:shadow-md',
+                          activeSlot === meta.index
+                            ? 'border-foreground ring-2 ring-foreground/80'
+                            : 'border-border/70 hover:border-foreground/40'
+                        )}
+                        onClick={() => setActiveSlot(meta.index)}
+                      >
+                        <div className="bg-zinc-950/90 overflow-hidden">
+                          <SizePreviewThumb source={source} size={activeSize} adjust={adjust} />
+                        </div>
+                        <div className="px-2 py-1.5 flex items-center justify-between gap-1 bg-card">
+                          <span className="text-[10px] font-medium truncate">{meta.fileName} {meta.description}</span>
+                          {activeSlot === meta.index && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
+                          )}
+                        </div>
+                      </button>
+                    )
+                  })}
                 </div>
               </CardContent>
             </Card>
@@ -1228,7 +1269,7 @@ function SizePreviewThumb({
   adjust: StoreCropAdjust
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const canvasSize = getPreviewCanvasSize(size.width, size.height)
+  const canvasSize = getPreviewCanvasSize(size.width, size.height, THUMB_MAX)
 
   useEffect(() => {
     const canvas = canvasRef.current
