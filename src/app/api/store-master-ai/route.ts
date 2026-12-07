@@ -30,8 +30,12 @@ export async function POST(request: NextRequest) {
   const clientBaseUrl = String(form.get('baseUrl') || '').trim()
 
   const apiKey = clientApiKey || process.env.AI_IMAGE_API_KEY || process.env.OPENAI_API_KEY
-  const baseUrl = (clientBaseUrl || process.env.AI_IMAGE_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '')
-  const model = process.env.AI_IMAGE_MODEL || 'gpt-image-1'
+  const usingClientOpenAiKey = Boolean(clientApiKey && !clientApiKey.startsWith('sk-or-'))
+  const baseUrl = (
+    clientBaseUrl ||
+    (usingClientOpenAiKey ? 'https://api.openai.com/v1' : process.env.AI_IMAGE_BASE_URL || 'https://api.openai.com/v1')
+  ).replace(/\/$/, '')
+  const model = usingClientOpenAiKey ? 'gpt-image-1' : (process.env.AI_IMAGE_MODEL || 'gpt-image-1')
   const quality = process.env.AI_IMAGE_QUALITY || 'medium'
 
   if (!apiKey) {
