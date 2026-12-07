@@ -118,30 +118,25 @@ function sortSizeKey(a: string, b: string) {
 }
 
 function buildBannerMasterPrompt(group: MasterGroup, width: number, height: number) {
-  const targetRatio = width / height
-  // OpenAI gpt-image 实际输出的画布比例：横 1536x1024 (1.5)、竖 1024x1536 (0.667)、方 1024x1024 (1.0)
-  const canvasRatio = width === height ? 1 : width > height ? 1.5 : 1024 / 1536
-
-  let safeZoneInstruction = ''
-  if (targetRatio > canvasRatio * 1.03) {
-    // 目标比生成画布更扁（如 2:1、2.4:1、3:1 超宽条）：最终会居中截取中间高度
-    const keepHeightPct = Math.max(35, Math.floor((canvasRatio / targetRatio) * 100) - 4)
-    const padEachPct = Math.ceil((100 - keepHeightPct) / 2)
-    safeZoneInstruction = `【最关键排版要求】最终成品会从这张图的正中间横向裁出 ${width}×${height} 宽横幅！因此你必须把所有游戏 Logo、人物、巨兽头部、大字标题和福利文字全部紧凑地横向一字排开在垂直方向正中间 ${keepHeightPct}% 的区域内；画面顶部 ${padEachPct}% 和底部 ${padEachPct}% 只能画纯天空/云朵/光效/草地等纯背景，绝对不能出现任何文字、Logo、按钮或角色头部！`
-  } else if (targetRatio < canvasRatio * 0.97) {
-    // 目标比生成画布更窄/更瘦：最终会居中截取中间宽度
-    const keepWidthPct = Math.max(45, Math.floor((targetRatio / canvasRatio) * 100) - 4)
-    const padEachPct = Math.ceil((100 - keepWidthPct) / 2)
-    safeZoneInstruction = `【最关键排版要求】最终成品会从这张图的正中间竖向裁出 ${width}×${height}！因此所有游戏 Logo、人物主体、大字标题和福利文字必须完整收拢在水平方向正中间 ${keepWidthPct}% 的安全区内；画面左侧 ${padEachPct}% 和右侧 ${padEachPct}% 只能画纯背景自然延伸，绝对不能出现任何文字或 Logo！`
+  const ratio = width / height
+  let layoutRule = ''
+  if (ratio >= 2.2) {
+    layoutRule = '超宽横幅长条构图：请将游戏 Logo、主角与巨兽、大字标题与核心福利横向一字排开，画面紧凑饱满，左右各留约 8% 纯场景自然延伸，不要上下堆叠。'
+  } else if (ratio >= 1.45) {
+    layoutRule = '宽横版构图：所有 Logo、人物、巨兽和中文文字集中在画面中心 84% 安全区内，左右两侧各留约 8% 纯场景自然延伸。'
+  } else if (ratio >= 1.08) {
+    layoutRule = '方横版（4:3 / 3:2）构图：画面饱满协调，所有 Logo、主体角色和中文文字完整放在画面中心 85% 安全区内，边缘做原画风自然场景延伸。'
+  } else if (ratio >= 0.92) {
+    layoutRule = '正方形（1:1）构图：上方放游戏 Logo 与巨兽/背景，中间放主角与大字标题，下方放宝箱与福利卖点，所有核心内容完整放在中心 85% 安全区内。'
   } else {
-    safeZoneInstruction = `【安全区排版要求】将所有游戏 Logo、核心角色、大字标题和福利卖点完整放在画面中心 84% 安全区内，四周各留约 8% 的纯场景背景自然延伸，不要贴边。`
+    layoutRule = '竖版构图：上方放游戏 Logo 与巨兽，中间放主角与大字标题，下方放宝箱与福利条，所有文字和核心主体放在垂直方向中间 84% 安全区内，上下各留约 8% 纯场景自然延伸。'
   }
 
-  return `请严格参考我上传的这张游戏核心宣传主图，重新构图输出一张高清游戏宣传母版图（最终目标尺寸 ${width}×${height}，用于 ${group.label}）。
+  return `严格参考我上传的原图美术风格、角色、巨兽、宝箱与所有中文文案，重新构图直接输出一张宽高比为 ${width}:${height}（目标尺寸 ${width}×${height}，${group.label}）的高清 Banner 母版图。
 要求：
-1. 100% 保留原图的美术风格、角色形象、巨兽/宠物、宝箱元素以及所有中文核心文案，文字必须清晰准确、不能错字或漏字。
-2. ${safeZoneInstruction}
-3. 严禁使用白边、黑边、透明边或高斯模糊补边，所有留白/出血区域必须是原画风的自然场景延伸。`
+1. 100% 保留原图画风和所有中文文案，文字必须清晰准确无错字。
+2. ${layoutRule}
+3. 严禁白边、黑边、透明边或高斯模糊补边，边缘必须是原画风的自然场景延伸。`
 }
 
 function MetricCard({

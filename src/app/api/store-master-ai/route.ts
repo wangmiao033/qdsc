@@ -235,7 +235,7 @@ export async function POST(request: NextRequest) {
       const upstream = new FormData()
       upstream.append('model', usedModel)
       upstream.append('prompt', prompt)
-      upstream.append('size', getOpenAiSize(targetWidth, targetHeight))
+      upstream.append('size', usedModel.startsWith('gpt-image-2') ? 'auto' : getOpenAiSize(targetWidth, targetHeight))
       upstream.append('quality', quality)
       upstream.append('image', new Blob([new Uint8Array(resizedInput)], { type: 'image/png' }), 'source.png')
 
