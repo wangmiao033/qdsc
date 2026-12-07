@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Crop, Download, FileArchive, FolderOpen, ImagePlus, Loader2,
-  Maximize2, Move, RefreshCw, Smartphone, Trash2, Upload, ZoomIn
+  Copy, Crop, Download, FileArchive, FolderOpen, ImagePlus, Loader2,
+  Maximize2, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload, ZoomIn
 } from 'lucide-react'
 import {
   STORE_OUTPUT_SIZES,
@@ -17,15 +17,19 @@ import {
 } from '@/data/store-screenshot-spec'
 import {
   clampCropAdjust,
+  computeGroupSafeZone,
   DEFAULT_STORE_CROP_ADJUST,
+  drawSafeZoneOverlay,
   drawStoreScreenshotCrop,
   formatBytes,
   buildStoreScreenshotZipFileName,
+  generateSafeZoneGuidePng,
   getStoreScreenshotZipRootFolder,
   generateAllStoreScreenshotOutputs,
   generateStoreScreenshotOutputs,
   readStoreScreenshotSource,
   STORE_OPTIONAL_MAX_FILE_BYTES,
+  type SafeZoneMetrics,
   type StoreCropAdjust,
   type StoreScreenshotOutput,
   type StoreScreenshotSource,
@@ -71,11 +75,15 @@ function CropPreviewCanvas({
   source,
   target,
   adjust,
+  showSafeZone,
+  safeZoneMetrics,
   onAdjustChange,
 }: {
   source: StoreScreenshotSource
   target: StoreOutputSize
   adjust: StoreCropAdjust
+  showSafeZone: boolean
+  safeZoneMetrics: SafeZoneMetrics
   onAdjustChange: (next: StoreCropAdjust) => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -95,7 +103,10 @@ function CropPreviewCanvas({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.drawImage(full, 0, 0, canvasSize.width, canvasSize.height)
-  }, [source, target, adjust, canvasSize])
+    if (showSafeZone) {
+      drawSafeZoneOverlay(ctx, canvasSize.width, canvasSize.height, safeZoneMetrics)
+    }
+  }, [source, target, adjust, canvasSize, showSafeZone, safeZoneMetrics])
 
   useEffect(() => {
     redraw()
@@ -169,6 +180,7 @@ export default function StoreScreenshotCropView() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [isZipping, setIsZipping] = useState(false)
   const [enableOptionalCompression, setEnableOptionalCompression] = useState(false)
+  const [showSafeZone, setShowSafeZone] = useState(true)
   const [progress, setProgress] = useState(0)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const batchFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -210,6 +222,49 @@ export default function StoreScreenshotCropView() {
     || activeMasterSizes[0]
     || STORE_OUTPUT_SIZES[0]
   const activeAdjust = adjusts[activeSlot] || DEFAULT_STORE_CROP_ADJUST
+  const activeSafeZone = useMemo(() => {
+    if (!activeSource) return null
+    return computeGroupSafeZone(
+      activeSource.width,
+      activeSource.height,
+      activeSize,
+      activeMasterSizes,
+      activeAdjust
+    )
+  }, [activeSource, activeSize, activeMasterSizes, activeAdjust])
+
+  const syncAdjustToAllSlots = () => {
+    if (outputs.length > 0) setOutputsStale(true)
+    const current = clampCropAdjust(activeAdjust)
+    setAdjusts(() => {
+      const next: Record<number, StoreCropAdjust> = {}
+      for (let i = 1; i <= STORE_SLOT_COUNT; i += 1) {
+        next[i] = { ...current }
+      }
+      return next
+    })
+    toast({
+      title: '已同步到全部 5 张图',
+      description: `焦点 (${Math.round(current.focusX * 100)}%, ${Math.round(current.focusY * 100)}%) · 缩放 ${current.zoom.toFixed(2)}×`,
+    })
+  }
+
+  const downloadSafeZoneGuide = async () => {
+    try {
+      const { blob, fileName } = await generateSafeZoneGuidePng(activeMaster, activeMasterSizes)
+      saveAs(blob, fileName)
+      toast({
+        title: '已下载安全线参考图',
+        description: `${fileName}（透明 PNG，可直接拖入 PS / Figma 垫底排版）`,
+      })
+    } catch (error) {
+      toast({
+        title: '生成安全线参考图失败',
+        description: error instanceof Error ? error.message : '请重试',
+        variant: 'destructive',
+      })
+    }
+  }
   const currentOutputCount = activeMasterSizes.length * STORE_SLOT_COUNT
   const landscapeMasters = useMemo(
     () => STORE_SCREENSHOT_MASTERS.filter(master => master.orientation === 'landscape'),
@@ -938,22 +993,48 @@ export default function StoreScreenshotCropView() {
           <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-2">
             <Card className="rounded-xl border border-border/80 shadow-sm">
               <CardHeader className="px-4 pt-4 pb-2">
-                <CardTitle className="text-sm font-medium">单图裁剪调整</CardTitle>
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm font-medium">单图裁剪调整</CardTitle>
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="store-safe-zone-toggle" className="text-[11px] text-muted-foreground flex items-center gap-1 cursor-pointer">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                      安全线
+                    </Label>
+                    <Switch
+                      id="store-safe-zone-toggle"
+                      checked={showSafeZone}
+                      onCheckedChange={setShowSafeZone}
+                    />
+                  </div>
+                </div>
                 <CardDescription className="text-xs">
                   {STORE_SCREENSHOT_SLOTS.find(s => s.index === activeSlot)?.description}
                   · 预览比例 {activeSize.key} · 拖动平移 · 滑块缩放
                 </CardDescription>
               </CardHeader>
               <CardContent className="px-4 pb-4 space-y-3">
-                {activeSource ? (
+                {activeSource && activeSafeZone ? (
                   <>
                     <div className="flex justify-center">
                       <CropPreviewCanvas
                         source={activeSource}
                         target={activeSize}
                         adjust={activeAdjust}
+                        showSafeZone={showSafeZone}
+                        safeZoneMetrics={activeSafeZone}
                         onAdjustChange={next => setSlotAdjust(activeSlot, next)}
                       />
+                    </div>
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-[11px] space-y-1">
+                      <div className="font-medium text-foreground flex items-center justify-between">
+                        <span>当前母版组公共安全区</span>
+                        <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                          {Math.round(activeSafeZone.sourceRect.sw)}×{Math.round(activeSafeZone.sourceRect.sh)} px
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground leading-relaxed">
+                        严格原图裁剪不补边 · 相对原图裁切：上 {Math.round(activeSafeZone.trimRatio.top * 100)}% / 下 {Math.round(activeSafeZone.trimRatio.bottom * 100)}% / 左 {Math.round(activeSafeZone.trimRatio.left * 100)}% / 右 {Math.round(activeSafeZone.trimRatio.right * 100)}%（绿框内文字与主体在同组所有尺寸中均不会被切）
+                      </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -965,9 +1046,24 @@ export default function StoreScreenshotCropView() {
                         <Maximize2 className="h-3.5 w-3.5 mr-1" />
                         居中复位
                       </Button>
-                      <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                        <Move className="h-3 w-3" /> 拖动画布调整构图
-                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs rounded-lg"
+                        onClick={syncAdjustToAllSlots}
+                      >
+                        <Copy className="h-3.5 w-3.5 mr-1" />
+                        同步到五图
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs rounded-lg"
+                        onClick={() => void downloadSafeZoneGuide()}
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1" />
+                        下载安全线参考图
+                      </Button>
                     </div>
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-xs">
@@ -984,7 +1080,18 @@ export default function StoreScreenshotCropView() {
                     </div>
                   </>
                 ) : (
-                  <div className="py-16 text-center text-sm text-muted-foreground">请先上传该槽位图片</div>
+                  <div className="py-12 text-center space-y-3">
+                    <div className="text-sm text-muted-foreground">请先上传该槽位图片</div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-xs rounded-lg"
+                      onClick={() => void downloadSafeZoneGuide()}
+                    >
+                      <Download className="h-3.5 w-3.5 mr-1" />
+                      下载当前母版（{activeMaster.master}）安全线参考图
+                    </Button>
+                  </div>
                 )}
               </CardContent>
             </Card>

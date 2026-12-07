@@ -102,6 +102,211 @@ export function computeCoverSourceRect(
   return { sx, sy, sw: cropW, sh: cropH }
 }
 
+export interface SafeZoneMetrics {
+  /** 源图坐标系下的公共安全区 */
+  sourceRect: { sx: number; sy: number; sw: number; sh: number }
+  /** 公共安全区映射到当前预览目标画布上的归一化坐标 (0~1) */
+  previewNormalized: { x: number; y: number; w: number; h: number }
+  /** 原图四边最大被裁掉的比例 (0~1) */
+  trimRatio: { top: number; bottom: number; left: number; right: number }
+}
+
+/**
+ * 计算一组目标尺寸在当前调整参数下的公共安全区（所有尺寸裁切框的交集）
+ */
+export function computeGroupSafeZone(
+  sourceW: number,
+  sourceH: number,
+  activeTarget: StoreOutputSize,
+  groupSizes: StoreOutputSize[],
+  adjust: StoreCropAdjust
+): SafeZoneMetrics {
+  const clamped = clampCropAdjust(adjust)
+  const sizes = groupSizes.length > 0 ? groupSizes : [activeTarget]
+  const activeRect = computeCoverSourceRect(sourceW, sourceH, activeTarget.width, activeTarget.height, clamped)
+
+  let left = 0
+  let top = 0
+  let right = sourceW
+  let bottom = sourceH
+
+  for (const size of sizes) {
+    const r = computeCoverSourceRect(sourceW, sourceH, size.width, size.height, clamped)
+    left = Math.max(left, r.sx)
+    top = Math.max(top, r.sy)
+    right = Math.min(right, r.sx + r.sw)
+    bottom = Math.min(bottom, r.sy + r.sh)
+  }
+
+  const sw = Math.max(0, right - left)
+  const sh = Math.max(0, bottom - top)
+
+  const px = activeRect.sw > 0 ? (left - activeRect.sx) / activeRect.sw : 0
+  const py = activeRect.sh > 0 ? (top - activeRect.sy) / activeRect.sh : 0
+  const pw = activeRect.sw > 0 ? sw / activeRect.sw : 1
+  const ph = activeRect.sh > 0 ? sh / activeRect.sh : 1
+
+  return {
+    sourceRect: { sx: left, sy: top, sw, sh },
+    previewNormalized: {
+      x: Math.max(0, Math.min(1, px)),
+      y: Math.max(0, Math.min(1, py)),
+      w: Math.max(0, Math.min(1, pw)),
+      h: Math.max(0, Math.min(1, ph)),
+    },
+    trimRatio: {
+      top: sourceH > 0 ? top / sourceH : 0,
+      bottom: sourceH > 0 ? (sourceH - bottom) / sourceH : 0,
+      left: sourceW > 0 ? left / sourceW : 0,
+      right: sourceW > 0 ? (sourceW - right) / sourceW : 0,
+    },
+  }
+}
+
+/**
+ * 在预览 Canvas 上叠加绘制当前母版组的公共安全线
+ */
+export function drawSafeZoneOverlay(
+  ctx: CanvasRenderingContext2D,
+  canvasW: number,
+  canvasH: number,
+  metrics: SafeZoneMetrics
+) {
+  const { x, y, w, h } = metrics.previewNormalized
+  const rx = Math.round(x * canvasW) + 0.5
+  const ry = Math.round(y * canvasH) + 0.5
+  const rw = Math.max(0, Math.round(w * canvasW) - 1)
+  const rh = Math.max(0, Math.round(h * canvasH) - 1)
+
+  ctx.save()
+
+  // 安全区外轻度暗色提示（表示在同组其他尺寸中可能被裁掉的区域）
+  ctx.fillStyle = 'rgba(239, 68, 68, 0.16)'
+  if (ry > 1) ctx.fillRect(0, 0, canvasW, ry)
+  if (ry + rh < canvasH - 1) ctx.fillRect(0, ry + rh, canvasW, canvasH - (ry + rh))
+  if (rx > 1) ctx.fillRect(0, ry, rx, rh)
+  if (rx + rw < canvasW - 1) ctx.fillRect(rx + rw, ry, canvasW - (rx + rw), rh)
+
+  // 安全线边框（高对比双色虚线）
+  ctx.lineWidth = 1.5
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
+  ctx.setLineDash([5, 4])
+  ctx.strokeRect(rx, ry, rw, rh)
+
+  ctx.strokeStyle = '#22c55e'
+  ctx.lineDashOffset = 4
+  ctx.strokeRect(rx, ry, rw, rh)
+  ctx.setLineDash([])
+
+  // 中心十字准星
+  const cx = canvasW / 2
+  const cy = canvasH / 2
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(cx - 8, cy)
+  ctx.lineTo(cx + 8, cy)
+  ctx.moveTo(cx, cy - 8)
+  ctx.lineTo(cx, cy + 8)
+  ctx.stroke()
+
+  // 角标文字
+  const label = '安全区'
+  ctx.font = 'bold 10px sans-serif'
+  const textW = ctx.measureText(label).width
+  const badgeX = Math.min(Math.max(4, rx + 4), canvasW - textW - 12)
+  const badgeY = Math.min(Math.max(4, ry + 4), canvasH - 18)
+  ctx.fillStyle = 'rgba(22, 163, 74, 0.9)'
+  ctx.fillRect(badgeX, badgeY, textW + 8, 15)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillText(label, badgeX + 4, badgeY + 11)
+
+  ctx.restore()
+}
+
+/**
+ * 生成透明背景 PNG 安全线参考图（供 PS / Figma 垫底制作母版）
+ */
+export async function generateSafeZoneGuidePng(
+  master: StoreScreenshotMaster,
+  groupSizes: StoreOutputSize[]
+): Promise<{ blob: Blob; fileName: string }> {
+  const [masterW, masterH] = master.master.split('x').map(Number)
+  const canvas = document.createElement('canvas')
+  canvas.width = masterW
+  canvas.height = masterH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas 初始化失败')
+
+  ctx.clearRect(0, 0, masterW, masterH)
+
+  // 外框线（母版画布边界）
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.9)'
+  ctx.lineWidth = Math.max(2, Math.round(Math.min(masterW, masterH) * 0.003))
+  ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, masterW - ctx.lineWidth, masterH - ctx.lineWidth)
+
+  // 各目标尺寸居中裁切线
+  const fontSize = Math.max(18, Math.round(Math.min(masterW, masterH) * 0.024))
+  ctx.font = `bold ${fontSize}px sans-serif`
+
+  const sizes = groupSizes.length > 0 ? groupSizes : [{ key: master.master, width: masterW, height: masterH }]
+  let safeLeft = 0
+  let safeTop = 0
+  let safeRight = masterW
+  let safeBottom = masterH
+
+  sizes.forEach((size, idx) => {
+    const r = computeCoverSourceRect(masterW, masterH, size.width, size.height, DEFAULT_STORE_CROP_ADJUST)
+    safeLeft = Math.max(safeLeft, r.sx)
+    safeTop = Math.max(safeTop, r.sy)
+    safeRight = Math.min(safeRight, r.sx + r.sw)
+    safeBottom = Math.min(safeBottom, r.sy + r.sh)
+
+    ctx.save()
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)'
+    ctx.lineWidth = Math.max(2, Math.round(Math.min(masterW, masterH) * 0.0025))
+    ctx.setLineDash([12, 8])
+    ctx.strokeRect(r.sx, r.sy, r.sw, r.sh)
+    ctx.setLineDash([])
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.95)'
+    ctx.fillText(size.key, r.sx + 14, r.sy + fontSize + 10 + idx * (fontSize + 6))
+    ctx.restore()
+  })
+
+  // 公共安全区高亮框
+  const safeW = Math.max(0, Math.round(safeRight - safeLeft))
+  const safeH = Math.max(0, Math.round(safeBottom - safeTop))
+  const padTop = Math.round(safeTop)
+  const padBottom = Math.round(masterH - safeBottom)
+  const padLeft = Math.round(safeLeft)
+  const padRight = Math.round(masterW - safeRight)
+
+  ctx.save()
+  ctx.strokeStyle = 'rgba(34, 197, 94, 1)'
+  ctx.lineWidth = Math.max(4, Math.round(Math.min(masterW, masterH) * 0.005))
+  ctx.strokeRect(safeLeft, safeTop, safeW, safeH)
+
+  const title = `安全区 ${safeW}×${safeH}（Logo / 文字 / 核心主体请放此框内）`
+  const sub = `画布 ${masterW}×${masterH} · 留边 上${padTop} 下${padBottom} 左${padLeft} 右${padRight} px`
+  ctx.font = `bold ${fontSize}px sans-serif`
+  ctx.textAlign = 'center'
+  ctx.fillStyle = 'rgba(22, 163, 74, 0.92)'
+  const boxW = Math.min(masterW - 40, Math.max(ctx.measureText(title).width, ctx.measureText(sub).width) + 40)
+  const boxH = fontSize * 2.8 + 24
+  const bx = (masterW - boxW) / 2
+  const by = safeTop + (safeH - boxH) / 2
+  ctx.fillRect(bx, by, boxW, boxH)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillText(title, masterW / 2, by + fontSize + 10)
+  ctx.font = `${Math.round(fontSize * 0.85)}px sans-serif`
+  ctx.fillText(sub, masterW / 2, by + fontSize * 2.2 + 12)
+  ctx.restore()
+
+  const blob = await canvasToPngBlob(canvas)
+  const fileName = `安全线参考_${master.master}_${master.code}.png`
+  return { blob, fileName }
+}
+
 export function drawStoreScreenshotCrop(
   image: HTMLImageElement,
   target: StoreOutputSize,
