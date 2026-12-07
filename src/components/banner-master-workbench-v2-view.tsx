@@ -13,6 +13,7 @@ import {
   Loader2,
   Search,
   Settings2,
+  Sparkles,
   Target,
   Trash2,
   Upload,
@@ -45,6 +46,8 @@ import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 
 type GroupFilter = 'todo' | 'missing' | 'waiting' | 'done' | 'review' | 'all'
@@ -114,6 +117,28 @@ function sortSizeKey(a: string, b: string) {
   return aw - bw || ah - bh
 }
 
+function buildBannerMasterPrompt(group: MasterGroup, width: number, height: number) {
+  const ratio = width / height
+  let layoutRule = ''
+  if (ratio >= 2.2) {
+    layoutRule = '超宽横幅长条构图：请将游戏 Logo、核心主标题文字、主角/巨兽与奖励元素横向一字排开，左右对称且紧凑，绝不要上下堆叠导致裁切；左右两侧各留 8% 纯场景背景延伸。'
+  } else if (ratio >= 1.45) {
+    layoutRule = '标准宽横版构图：左侧放置游戏 Logo 与主角/宠物，右侧放置核心大字标题与福利卖点（或居中主体），所有文字和 Logo 集中在画面中心 82% 安全区内，四周留自然场景延伸。'
+  } else if (ratio >= 1.08) {
+    layoutRule = '方横版（4:3 / 3:2）构图：画面饱满紧凑，将 Logo、主角、大字标题与宝箱福利合理分布在画面中心 85% 安全区内，边缘做自然场景延伸。'
+  } else if (ratio >= 0.92) {
+    layoutRule = '正方形（1:1）构图：上方放游戏 Logo 与主视觉角色/巨兽，下方放核心大字标题与福利条，所有文字和主体完整放在中心 85% 安全区内。'
+  } else {
+    layoutRule = '竖版构图：上方放置游戏 Logo 与巨兽/天空背景，中间放置主角与核心大字标题，下方放置宝箱与福利卖点，所有文字和核心元素完整放在垂直方向中间 82% 安全区内，上下各留约 9% 纯场景延伸。'
+  }
+
+  return `请严格参考我上传的这张游戏核心宣传主图，重新构图输出一张高清母版图（目标尺寸 ${width}×${height}，用于 ${group.label}）。
+要求：
+1. 100% 保留原图的美术风格、角色形象、巨兽/宠物、宝箱元素以及所有中文核心文案，文字必须清晰准确、不能错字或漏字。
+2. ${layoutRule}
+3. 严禁使用白边、黑边、透明边或高斯模糊补边，所有扩展区域必须是原画风的自然场景延伸。`
+}
+
 function MetricCard({
   value,
   label,
@@ -160,7 +185,18 @@ export default function BannerMasterWorkbenchV2View() {
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false)
   const [showResults, setShowResults] = useState(false)
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
+  const [aiFissionOpen, setAiFissionOpen] = useState(false)
+  const [aiSeedFile, setAiSeedFile] = useState<File | null>(null)
+  const [aiApiKey, setAiApiKey] = useState('')
+  const [aiFissionMode, setAiFissionMode] = useState<'top8' | 'all'>('top8')
+  const [isAiFissionRunning, setIsAiFissionRunning] = useState(false)
+  const [aiFissionProgress, setAiFissionProgress] = useState<{ done: number; total: number; currentLabel: string }>({
+    done: 0,
+    total: 0,
+    currentLabel: '',
+  })
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const aiSeedInputRef = useRef<HTMLInputElement | null>(null)
   const sourcesRef = useRef<BannerSource[]>([])
   const outputsRef = useRef<BannerOutput[]>([])
   const dragCounterRef = useRef(0)
@@ -583,6 +619,100 @@ export default function BannerMasterWorkbenchV2View() {
     void addSources(getFilesFromDataTransfer(event.dataTransfer))
   }
 
+  const missingGroupsSorted = useMemo(
+    () => groupRows.filter(row => !row.source).sort((a, b) => b.sizes.length - a.sizes.length),
+    [groupRows]
+  )
+
+  const runAiBannerFission = async () => {
+    const seedFile = aiSeedFile || sources[0]?.file
+    if (!seedFile) {
+      toast({ title: '请先选择 1 张核心主图', description: '上传一张主 KV 图作为 AI 裂变参考图', variant: 'destructive' })
+      return
+    }
+    const targets = aiFissionMode === 'top8'
+      ? missingGroupsSorted.slice(0, 8)
+      : missingGroupsSorted
+
+    if (targets.length === 0) {
+      toast({ title: '没有待补母版', description: '全部 30 个母版分类均已上传完成！' })
+      return
+    }
+    if (isAiFissionRunning) return
+
+    setIsAiFissionRunning(true)
+    setAiFissionProgress({ done: 0, total: targets.length, currentLabel: targets[0].group.master })
+
+    const generatedFiles: File[] = []
+    const errors: string[] = []
+    let doneCount = 0
+    let cursor = 0
+    const concurrency = 3
+
+    const worker = async () => {
+      while (cursor < targets.length) {
+        const idx = cursor
+        cursor += 1
+        const row = targets[idx]
+        const [width, height] = row.group.master.split('x').map(Number)
+        setAiFissionProgress(prev => ({ ...prev, currentLabel: `${row.group.code} ${row.group.master}` }))
+
+        try {
+          const form = new FormData()
+          form.append('image', seedFile)
+          form.append('prompt', buildBannerMasterPrompt(row.group, width, height))
+          form.append('width', String(width))
+          form.append('height', String(height))
+          if (aiApiKey.trim()) {
+            form.append('apiKey', aiApiKey.trim())
+          }
+
+          const res = await fetch('/api/store-master-ai', {
+            method: 'POST',
+            body: form,
+          })
+          const data = await res.json() as { base64?: string; error?: string }
+          if (!res.ok || !data.base64) {
+            throw new Error(data.error || `生成失败 (${res.status})`)
+          }
+
+          const binary = atob(data.base64)
+          const bytes = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i += 1) {
+            bytes[i] = binary.charCodeAt(i)
+          }
+          generatedFiles.push(new File([bytes], `${row.group.code}_${row.group.master}.png`, { type: 'image/png' }))
+        } catch (error) {
+          errors.push(`${row.group.master}: ${error instanceof Error ? error.message : '失败'}`)
+        } finally {
+          doneCount += 1
+          setAiFissionProgress(prev => ({ ...prev, done: doneCount }))
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()))
+    setIsAiFissionRunning(false)
+
+    if (generatedFiles.length > 0) {
+      await addSources(generatedFiles)
+      toast({
+        title: `AI 已裂变生成 ${generatedFiles.length}/${targets.length} 张母版`,
+        description: errors.length > 0 ? `其中 ${errors.length} 张失败，可重试补齐` : '已自动归类填入工作台，可直接点击生成并打包！',
+        variant: errors.length > 0 ? 'destructive' : 'default',
+      })
+      if (errors.length === 0) {
+        setAiFissionOpen(false)
+      }
+    } else if (errors.length > 0) {
+      toast({
+        title: 'AI 裂变生成失败',
+        description: errors.slice(0, 2).join('；'),
+        variant: 'destructive',
+      })
+    }
+  }
+
   const filterButtons: Array<{ key: GroupFilter; label: string; count?: number }> = [
     { key: 'todo', label: '待处理', count: groupCounts.todo },
     { key: 'missing', label: '待补母版', count: groupCounts.missing },
@@ -610,6 +740,14 @@ export default function BannerMasterWorkbenchV2View() {
             <p className="mt-1 text-sm font-medium text-zinc-500">先补缺口，再生成成品。已完成项目默认收起，不再让绿色列表淹没真正要处理的任务。</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="bg-zinc-950 text-white hover:bg-zinc-800"
+              onClick={() => setAiFissionOpen(true)}
+            >
+              <Sparkles className="mr-1.5 h-3.5 w-3.5 text-amber-400" />
+              1图裂变30母版 (AI)
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setGroupFilter('todo')}>只看待处理</Button>
             <Button variant="outline" size="sm" onClick={resetAll} disabled={sources.length === 0 && outputs.length === 0}>清空本次</Button>
           </div>
@@ -999,6 +1137,124 @@ export default function BannerMasterWorkbenchV2View() {
           )}
         </Card>
       )}
+
+      <Dialog open={aiFissionOpen} onOpenChange={setAiFissionOpen}>
+        <DialogContent className="max-w-xl rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Sparkles className="h-4 w-4 text-amber-500" />
+              1 张核心主图 → AI 批量裂变 Banner 母版
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              上传 1 张核心 KV 主图，自动按不同比例（超宽条 / 宽横 / 4:3 / 方图 / 竖版）重构图并填入待补母版，绝不补白边。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-1">
+            <div className="space-y-1.5">
+              <Label className="text-xs">1. 选择核心参考主图</Label>
+              <input
+                ref={aiSeedInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                onChange={e => setAiSeedFile(e.target.files?.[0] || null)}
+              />
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-3 py-2.5">
+                <span className="text-xs text-zinc-600 truncate">
+                  {aiSeedFile
+                    ? `已选：${aiSeedFile.name}`
+                    : sources[0]
+                      ? `默认复用已上传主图：${sources[0].name}`
+                      : '尚未选择核心主图'}
+                </span>
+                <Button type="button" variant="outline" size="sm" className="h-7 text-xs shrink-0" onClick={() => aiSeedInputRef.current?.click()}>
+                  <Upload className="mr-1 h-3 w-3" />
+                  选择主图
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">2. 选择裂变范围（当前待补 {missingGroupsSorted.length} 个母版）</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAiFissionMode('top8')}
+                  className={cn(
+                    'rounded-xl border p-3 text-left transition-all',
+                    aiFissionMode === 'top8'
+                      ? 'border-zinc-950 bg-zinc-950 text-white'
+                      : 'border-zinc-200 bg-white hover:border-zinc-400'
+                  )}
+                >
+                  <div className="text-xs font-semibold">极速高覆盖（前 8 大母版）</div>
+                  <div className={cn('text-[11px] mt-0.5', aiFissionMode === 'top8' ? 'text-zinc-300' : 'text-zinc-500')}>
+                    优先补齐覆盖量最高的 8 个缺口，省时省费
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiFissionMode('all')}
+                  className={cn(
+                    'rounded-xl border p-3 text-left transition-all',
+                    aiFissionMode === 'all'
+                      ? 'border-zinc-950 bg-zinc-950 text-white'
+                      : 'border-zinc-200 bg-white hover:border-zinc-400'
+                  )}
+                >
+                  <div className="text-xs font-semibold">全量补齐（全部 {missingGroupsSorted.length} 个）</div>
+                  <div className={cn('text-[11px] mt-0.5', aiFissionMode === 'all' ? 'text-zinc-300' : 'text-zinc-500')}>
+                    3 并发自动生成全部缺口母版，一次覆盖 240 尺寸
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="banner-ai-key" className="text-xs">
+                3. OpenAI API Key（选填：留空默认走服务端 OPENAI_API_KEY）
+              </Label>
+              <Input
+                id="banner-ai-key"
+                type="password"
+                value={aiApiKey}
+                onChange={e => setAiApiKey(e.target.value)}
+                placeholder="sk-..."
+                className="h-8 text-xs font-mono rounded-lg"
+              />
+            </div>
+
+            {isAiFissionRunning && (
+              <div className="space-y-1.5 rounded-xl border bg-zinc-50 p-3">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span>正在并发生成：{aiFissionProgress.currentLabel}</span>
+                  <span className="font-mono">{aiFissionProgress.done}/{aiFissionProgress.total}</span>
+                </div>
+                <Progress value={aiFissionProgress.total > 0 ? Math.round((aiFissionProgress.done / aiFissionProgress.total) * 100) : 0} className="h-1.5" />
+              </div>
+            )}
+
+            <Button
+              className="w-full h-9 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800"
+              disabled={isAiFissionRunning || missingGroupsSorted.length === 0 || (!aiSeedFile && sources.length === 0)}
+              onClick={() => void runAiBannerFission()}
+            >
+              {isAiFissionRunning ? (
+                <>
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  正在裂变生成 ({aiFissionProgress.done}/{aiFissionProgress.total})...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="mr-1.5 h-4 w-4 text-amber-400" />
+                  开始一键裂变生成（{aiFissionMode === 'top8' ? Math.min(8, missingGroupsSorted.length) : missingGroupsSorted.length} 张母版）
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
