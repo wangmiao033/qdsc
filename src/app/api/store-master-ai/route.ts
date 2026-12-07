@@ -229,7 +229,7 @@ export async function POST(request: NextRequest) {
         clientBaseUrl ||
         (usingClientOpenAiKey ? 'https://api.openai.com/v1' : process.env.AI_IMAGE_BASE_URL || 'https://api.openai.com/v1')
       ).replace(/\/$/, '')
-      usedModel = usingClientOpenAiKey ? 'gpt-image-2.0-sunburst' : (process.env.AI_IMAGE_MODEL || 'gpt-image-2.0-sunburst')
+      usedModel = usingClientOpenAiKey ? 'gpt-image-2.6-sunburst' : (process.env.AI_IMAGE_MODEL || 'gpt-image-2.6-sunburst')
       const quality = process.env.AI_IMAGE_QUALITY || 'medium'
 
       const upstream = new FormData()
