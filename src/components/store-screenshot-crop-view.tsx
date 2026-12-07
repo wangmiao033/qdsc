@@ -191,6 +191,9 @@ export default function StoreScreenshotCropView() {
   const [promptDialogOpen, setPromptDialogOpen] = useState(false)
   const [promptPresetId, setPromptPresetId] = useState<SuperMasterPresetId>('portrait-main')
   const [projectName, setProjectName] = useState('')
+  const [openaiApiKey, setOpenaiApiKey] = useState('')
+  const [isAiBatchRunning, setIsAiBatchRunning] = useState(false)
+  const [aiBatchProgress, setAiBatchProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 })
   const [promptCopied, setPromptCopied] = useState(false)
   const [progress, setProgress] = useState(0)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -261,6 +264,101 @@ export default function StoreScreenshotCropView() {
       toast({
         title: '复制失败',
         description: '请手动全选下方文本框复制',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const getPresetTargetSize = (presetId: SuperMasterPresetId) => {
+    if (presetId === 'portrait-main') return { width: 1080, height: 2160 }
+    if (presetId === 'portrait-wide') return { width: 1140, height: 1710 }
+    if (presetId === 'landscape-wide') return { width: 1920, height: 1080 }
+    if (presetId === 'landscape-box') return { width: 1500, height: 1000 }
+    const [w, h] = activeMaster.master.split('x').map(Number)
+    return { width: w || 1080, height: h || 1920 }
+  }
+
+  const runAiBatchGenerateMasters = async () => {
+    if (sourcesList.length === 0) {
+      toast({ title: '请先上传核心母版图', description: '至少上传 1 张图（建议传齐 01~05 五张）', variant: 'destructive' })
+      return
+    }
+    if (isAiBatchRunning) return
+
+    const { width, height } = getPresetTargetSize(promptPresetId)
+    setIsAiBatchRunning(true)
+    setAiBatchProgress({ done: 0, total: sourcesList.length })
+
+    const generatedFiles = new Map<number, File>()
+    const errors: string[] = []
+    let doneCount = 0
+
+    await Promise.all(
+      sourcesList.map(async source => {
+        const slotMeta = STORE_SCREENSHOT_SLOTS.find(s => s.index === source.slotIndex)
+        const prompt = buildStoreMasterGptPrompt({
+          presetId: promptPresetId,
+          master: activeMaster,
+          groupSizes: activeMasterSizes,
+          slotLabel: slotMeta?.label,
+          slotDescription: slotMeta?.description,
+          sourceWidth: source.width,
+          sourceHeight: source.height,
+          projectName,
+        })
+
+        try {
+          const form = new FormData()
+          form.append('image', source.file)
+          form.append('prompt', prompt)
+          form.append('width', String(width))
+          form.append('height', String(height))
+          if (openaiApiKey.trim()) {
+            form.append('apiKey', openaiApiKey.trim())
+          }
+
+          const res = await fetch('/api/store-master-ai', {
+            method: 'POST',
+            body: form,
+          })
+          const data = await res.json() as { base64?: string; error?: string }
+          if (!res.ok || !data.base64) {
+            throw new Error(data.error || `生成失败 (${res.status})`)
+          }
+
+          const binary = atob(data.base64)
+          const bytes = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i += 1) {
+            bytes[i] = binary.charCodeAt(i)
+          }
+          const stem = slotMeta?.fileName || String(source.slotIndex).padStart(2, '0')
+          const file = new File([bytes], `${stem}_${width}x${height}.png`, { type: 'image/png' })
+          generatedFiles.set(source.slotIndex, file)
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : '请求失败'
+          errors.push(`图${source.slotIndex}: ${msg}`)
+        } finally {
+          doneCount += 1
+          setAiBatchProgress({ done: doneCount, total: sourcesList.length })
+        }
+      })
+    )
+
+    setIsAiBatchRunning(false)
+
+    if (generatedFiles.size > 0) {
+      await applySlotAssignments(generatedFiles, {
+        toastTitle: `AI 已并发生成 ${generatedFiles.size}/${sourcesList.length} 张母版（${width}×${height}）`,
+      })
+      if (errors.length === 0) {
+        setPromptDialogOpen(false)
+      }
+    }
+
+    if (errors.length > 0) {
+      toast({
+        title: `${errors.length} 张 AI 生成失败`,
+        description: errors.slice(0, 2).join('；'),
         variant: 'destructive',
       })
     }
@@ -1372,7 +1470,7 @@ export default function StoreScreenshotCropView() {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs">可直接复制给 GPT 的提示词</Label>
-                <Button size="sm" className="h-7 text-xs rounded-lg" onClick={() => void copyGptPrompt()}>
+                <Button size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => void copyGptPrompt()}>
                   {promptCopied ? <Check className="h-3.5 w-3.5 mr-1" /> : <Copy className="h-3.5 w-3.5 mr-1" />}
                   {promptCopied ? '已复制' : '一键复制提示词'}
                 </Button>
@@ -1380,9 +1478,54 @@ export default function StoreScreenshotCropView() {
               <Textarea
                 value={generatedGptPrompt}
                 readOnly
-                rows={8}
+                rows={7}
                 className="text-xs leading-relaxed font-sans rounded-xl bg-muted/30 resize-none"
               />
+            </div>
+
+            <div className="rounded-xl border border-border/80 bg-muted/20 p-3 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                    OpenAI API 5 图并发一键直出
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    已上传 {uploadedCount} 张原图 · 并发生成后自动填入工作台，直接检查安全线并打包
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  className="h-8 text-xs rounded-lg bg-foreground text-background hover:bg-foreground/90 shrink-0"
+                  disabled={uploadedCount === 0 || isAiBatchRunning}
+                  onClick={() => void runAiBatchGenerateMasters()}
+                >
+                  {isAiBatchRunning ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                      并发生成中 ({aiBatchProgress.done}/{aiBatchProgress.total})
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                      一键并发生成 {uploadedCount || 5} 张母版
+                    </>
+                  )}
+                </Button>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="gpt-openai-key" className="text-[11px] text-muted-foreground">
+                  OpenAI API Key（选填：留空默认使用服务端环境变量 OPENAI_API_KEY）
+                </Label>
+                <Input
+                  id="gpt-openai-key"
+                  type="password"
+                  value={openaiApiKey}
+                  onChange={e => setOpenaiApiKey(e.target.value)}
+                  placeholder="sk-..."
+                  className="h-8 text-xs rounded-lg bg-background font-mono"
+                />
+              </div>
             </div>
           </div>
         </DialogContent>
