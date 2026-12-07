@@ -50,7 +50,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/use-toast'
 
-type GroupFilter = 'todo' | 'missing' | 'waiting' | 'done' | 'review' | 'all'
+type GroupFilter = 'todo' | 'missing' | 'waiting' | 'done' | 'review' | 'special' | 'all'
+
+function isSpecialRatioGroup(group: MasterGroup) {
+  const [w, h] = group.master.split('x').map(Number)
+  if (!w || !h) return false
+  const ratio = w / h
+  return ratio >= 4.0 || ratio <= 0.45
+}
 
 function getFilesFromDataTransfer(dataTransfer: DataTransfer) {
   if (dataTransfer.files?.length > 0) return Array.from(dataTransfer.files)
@@ -271,6 +278,7 @@ export default function BannerMasterWorkbenchV2View() {
     let waiting = 0
     let done = 0
     let review = 0
+    let special = 0
 
     for (const group of MASTER_GROUPS) {
       const source = sourceByGroup.get(group.id) || null
@@ -282,9 +290,10 @@ export default function BannerMasterWorkbenchV2View() {
       if (source && pending > 0) waiting += 1
       if (source && pending === 0) done += 1
       if (source && risks && risks.review + risks.high > 0) review += 1
+      if (isSpecialRatioGroup(group)) special += 1
     }
 
-    return { missing, waiting, done, review, todo: missing + waiting }
+    return { missing, waiting, done, review, special, todo: missing + waiting }
   }, [sourceByGroup, coveredTargetKeys, generatedTargetKeys, sizeByKey])
 
   const recommended = useMemo(() => {
@@ -312,6 +321,7 @@ export default function BannerMasterWorkbenchV2View() {
         || (groupFilter === 'waiting' && isWaiting)
         || (groupFilter === 'done' && isDone)
         || (groupFilter === 'review' && hasReview)
+        || (groupFilter === 'special' && isSpecialRatioGroup(group))
 
       if (!matchesFilter) return false
       if (!query) return true
@@ -719,6 +729,7 @@ export default function BannerMasterWorkbenchV2View() {
     { key: 'waiting', label: '待生成', count: groupCounts.waiting },
     { key: 'done', label: '已完成', count: groupCounts.done },
     { key: 'review', label: '需复核', count: groupCounts.review },
+    { key: 'special', label: '特殊尺寸', count: groupCounts.special },
     { key: 'all', label: '全部', count: MASTER_GROUPS.length },
   ]
 
