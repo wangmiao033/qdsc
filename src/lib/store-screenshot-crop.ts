@@ -307,6 +307,100 @@ export async function generateSafeZoneGuidePng(
   return { blob, fileName }
 }
 
+export type SuperMasterPresetId = 'current' | 'portrait-main' | 'portrait-wide' | 'landscape-wide' | 'landscape-box'
+
+export interface SuperMasterPreset {
+  id: SuperMasterPresetId
+  label: string
+  ratioText: string
+  covers: string
+}
+
+export const SUPER_MASTER_PRESETS: SuperMasterPreset[] = [
+  { id: 'current', label: '当前选中母版', ratioText: '按当前母版', covers: '精准匹配当前所选母版' },
+  { id: 'portrait-main', label: '① 常规竖版母版', ratioText: '9:18 (1080×2160)', covers: '通吃 M4 / 01 / 02 / 04（4套）' },
+  { id: 'portrait-wide', label: '② 胖竖版母版', ratioText: '2:3 (1140×1710)', covers: '通吃 640×960 / 1140×1501（2套）' },
+  { id: 'landscape-wide', label: '③ 宽横版母版', ratioText: '16:9 / 2:1', covers: '通吃 05 / 08 / 09 / 10 / 11（5套）' },
+  { id: 'landscape-box', label: '④ 方横版母版', ratioText: '3:2 (1500×1000)', covers: '通吃 06 / 07（2套）' },
+]
+
+/**
+ * 根据当前母版、槽位与可选项目名生成可直接发给 GPT 的母版重构图提示词
+ */
+export function buildStoreMasterGptPrompt(options: {
+  presetId: SuperMasterPresetId
+  master: StoreScreenshotMaster
+  groupSizes: StoreOutputSize[]
+  slotLabel?: string
+  slotDescription?: string
+  sourceWidth?: number
+  sourceHeight?: number
+  projectName?: string
+}) {
+  const { presetId, master, groupSizes, slotLabel, slotDescription, sourceWidth, sourceHeight, projectName } = options
+  const projectLine = projectName?.trim() ? `游戏/项目名称：「${projectName.trim()}」。\n` : ''
+  const slotLine = slotLabel
+    ? `当前素材槽位：${slotLabel}${slotDescription ? `（${slotDescription}）` : ''}${sourceWidth && sourceHeight ? `，参考原图尺寸 ${sourceWidth}×${sourceHeight}` : ''}。\n`
+    : ''
+
+  if (presetId === 'portrait-main') {
+    return `${projectLine}${slotLine}请严格参考我上传的这张游戏商店宣传图，重新构图输出一张 9:18 竖版高清母版图（1080×2160 比例）。
+要求：
+1. 100% 保留原图的美术风格、角色形象、游戏界面截图和所有中文文案，文字必须清晰准确、不能错字或漏字。
+2. 关键安全线排版：将顶部的 Logo、中间的游戏画面/角色、底部的卖点文字和福利图标全部向画面中心收拢，完整放在画面垂直方向中间 80%（约 1080×1800）的安全区域内。
+3. 画面顶部 10% 和底部 10% 仅做原图背景场景（天空、树叶、草地、光效等）的自然延伸，绝对不要放任何文字、Logo 或 UI 边框，也不要留白边或模糊补边，方便我后续批量裁剪 1080×2064、9:16 和 3:5 尺寸。`
+  }
+
+  if (presetId === 'portrait-wide') {
+    return `${projectLine}${slotLine}请严格参考我上传的这张游戏商店宣传图，重新构图输出一张 2:3 竖版高清母版图（1140×1710 比例）。
+要求：
+1. 100% 保留原图的美术风格、角色形象、游戏界面截图和所有中文文案，文字清晰准确。
+2. 画面比原图更宽，请自然横向延展左右两侧的场景元素和角色/宝箱排版，使整体构图饱满协调，绝对不要留白边或模糊补边。
+3. 所有文字、Logo 和核心 UI 放在垂直方向中间 86%（约 1140×1501）的安全区域内，上下边缘各留约 7% 的自然背景延伸，方便后续直出 640×960 和 1140×1501。`
+  }
+
+  if (presetId === 'landscape-wide') {
+    return `${projectLine}${slotLine}请严格参考我上传的这张游戏商店宣传图，将其重新排版为 16:9 横版游戏商店宣传主图（高清，适配 1920×1080 与 2000×1000）。
+要求：
+1. 100% 保留原图的美术风格、主角、宠物/角色、宝箱元素、游戏界面和所有中文核心卖点文案，文字必须清晰准确。
+2. 改为经典横版左右构图：左侧放置游戏 Logo 与核心大字卖点/福利标签，右侧放置主角与游戏界面展示框（或居中主体、左右对称延展场景），不要留白边或模糊补边。
+3. 关键安全线：所有文字、Logo、核心角色和 UI 框必须集中在水平方向中间 80% 区域内，左右两侧各留 10% 的自然场景背景延伸，不放任何文字。`
+  }
+
+  if (presetId === 'landscape-box') {
+    return `${projectLine}${slotLine}请严格参考我上传的这张游戏商店宣传图，重新排版为 3:2 横版高清宣传图（1500×1000 比例）。
+要求：
+1. 100% 保留原图的美术风格、角色、游戏界面和所有中文文案，文字清晰准确。
+2. 采用饱满的 3:2 横版构图，所有 Logo、文字和核心 UI 放在水平方向中间 86% 的安全区域内，左右边缘各留约 7% 的自然场景延伸，无白边、无模糊补边，方便直出 1500×1000 与 1200×900（4:3）。`
+  }
+
+  // current: 根据当前选中母版动态计算精确安全区
+  const [masterW, masterH] = master.master.split('x').map(Number)
+  const sizes = groupSizes.length > 0 ? groupSizes : [{ key: master.master, width: masterW, height: masterH }]
+  let safeLeft = 0
+  let safeTop = 0
+  let safeRight = masterW
+  let safeBottom = masterH
+  for (const size of sizes) {
+    const r = computeCoverSourceRect(masterW, masterH, size.width, size.height, DEFAULT_STORE_CROP_ADJUST)
+    safeLeft = Math.max(safeLeft, r.sx)
+    safeTop = Math.max(safeTop, r.sy)
+    safeRight = Math.min(safeRight, r.sx + r.sw)
+    safeBottom = Math.min(safeBottom, r.sy + r.sh)
+  }
+  const safeW = Math.max(0, Math.round(safeRight - safeLeft))
+  const safeH = Math.max(0, Math.round(safeBottom - safeTop))
+  const padY = Math.round(((masterH - safeH) / 2 / masterH) * 100)
+  const padX = Math.round(((masterW - safeW) / 2 / masterW) * 100)
+  const orientText = master.orientation === 'portrait' ? '竖版' : '横版'
+
+  return `${projectLine}${slotLine}请严格参考我上传的这张游戏商店宣传图，重新构图输出一张 ${orientText}高清母版图（目标画布 ${master.master}，用于批量裁剪：${master.sizes.join(' / ')}）。
+要求：
+1. 100% 保留原图的美术风格、角色形象、游戏界面截图和所有中文文案，文字必须清晰准确、不能错字或漏字。
+2. 关键安全线排版：所有 Logo、文字、核心角色和 UI 框必须完整放在画面中心 ${safeW}×${safeH} 安全区内${padY > 0 ? `（上下各留约 ${Math.max(padY, 6)}% 纯场景延伸）` : ''}${padX > 0 ? `（左右各留约 ${Math.max(padX, 6)}% 纯场景延伸）` : ''}。
+3. 边缘出血区仅做原图背景场景的自然延伸，绝对不要放文字，也不要用白边、黑边或高斯模糊补边。`
+}
+
 export function drawStoreScreenshotCrop(
   image: HTMLImageElement,
   target: StoreOutputSize,

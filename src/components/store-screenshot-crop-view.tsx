@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Copy, Crop, Download, FileArchive, FolderOpen, ImagePlus, Loader2,
-  Maximize2, RefreshCw, ShieldCheck, Smartphone, Trash2, Upload, ZoomIn
+  Check, Copy, Crop, Download, FileArchive, FolderOpen, ImagePlus, Loader2,
+  Maximize2, RefreshCw, ShieldCheck, Smartphone, Sparkles, Trash2, Upload, ZoomIn
 } from 'lucide-react'
 import {
   STORE_OUTPUT_SIZES,
@@ -16,6 +16,7 @@ import {
   type StoreScreenshotMaster,
 } from '@/data/store-screenshot-spec'
 import {
+  buildStoreMasterGptPrompt,
   clampCropAdjust,
   computeGroupSafeZone,
   DEFAULT_STORE_CROP_ADJUST,
@@ -29,10 +30,12 @@ import {
   generateStoreScreenshotOutputs,
   readStoreScreenshotSource,
   STORE_OPTIONAL_MAX_FILE_BYTES,
+  SUPER_MASTER_PRESETS,
   type SafeZoneMetrics,
   type StoreCropAdjust,
   type StoreScreenshotOutput,
   type StoreScreenshotSource,
+  type SuperMasterPresetId,
 } from '@/lib/store-screenshot-crop'
 import {
   findBestStoreMasterForSource,
@@ -56,6 +59,9 @@ import { Progress } from '@/components/ui/progress'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 
 type MasterScope = 'auto' | 'manual'
@@ -182,6 +188,10 @@ export default function StoreScreenshotCropView() {
   const [isZipping, setIsZipping] = useState(false)
   const [enableOptionalCompression, setEnableOptionalCompression] = useState(false)
   const [showSafeZone, setShowSafeZone] = useState(true)
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
+  const [promptPresetId, setPromptPresetId] = useState<SuperMasterPresetId>('portrait-main')
+  const [projectName, setProjectName] = useState('')
+  const [promptCopied, setPromptCopied] = useState(false)
   const [progress, setProgress] = useState(0)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const batchFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -223,6 +233,38 @@ export default function StoreScreenshotCropView() {
     || activeMasterSizes[0]
     || STORE_OUTPUT_SIZES[0]
   const activeAdjust = adjusts[activeSlot] || DEFAULT_STORE_CROP_ADJUST
+  const activeSlotMeta = STORE_SCREENSHOT_SLOTS.find(s => s.index === activeSlot)
+  const generatedGptPrompt = useMemo(
+    () => buildStoreMasterGptPrompt({
+      presetId: promptPresetId,
+      master: activeMaster,
+      groupSizes: activeMasterSizes,
+      slotLabel: activeSlotMeta?.label,
+      slotDescription: activeSlotMeta?.description,
+      sourceWidth: activeSource?.width,
+      sourceHeight: activeSource?.height,
+      projectName,
+    }),
+    [promptPresetId, activeMaster, activeMasterSizes, activeSlotMeta, activeSource, projectName]
+  )
+
+  const copyGptPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedGptPrompt)
+      setPromptCopied(true)
+      setTimeout(() => setPromptCopied(false), 1800)
+      toast({
+        title: '已复制 GPT 提示词',
+        description: '直接连同原图一起粘贴给 GPT 即可出安全线母版',
+      })
+    } catch {
+      toast({
+        title: '复制失败',
+        description: '请手动全选下方文本框复制',
+        variant: 'destructive',
+      })
+    }
+  }
   const activeSafeZone = useMemo(() => {
     if (!activeSource) return null
     return computeGroupSafeZone(
@@ -667,6 +709,14 @@ export default function StoreScreenshotCropView() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            className="h-8 text-xs rounded-lg bg-foreground text-background hover:bg-foreground/90"
+            onClick={() => setPromptDialogOpen(true)}
+          >
+            <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+            GPT 母版提示词
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -1255,6 +1305,88 @@ export default function StoreScreenshotCropView() {
           )}
         </div>
       </div>
+
+      <Dialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen}>
+        <DialogContent className="max-w-2xl rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Sparkles className="h-4 w-4 text-amber-500" />
+              GPT 安全线母版提示词生成器
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              上传核心图后，按项目一键生成 4 套超级母版提示词（4 套通吃全部 13 套 / 34 个尺寸），直接连图发给 GPT 即可。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="gpt-project-name" className="text-xs">游戏 / 项目名称（选填）</Label>
+                <Input
+                  id="gpt-project-name"
+                  value={projectName}
+                  onChange={e => setProjectName(e.target.value)}
+                  placeholder="例如：冒险与召唤"
+                  className="h-8 text-xs rounded-lg"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">当前关联槽位</Label>
+                <div className="h-8 px-3 rounded-lg border bg-muted/30 flex items-center text-xs text-muted-foreground">
+                  {activeSlotMeta?.label} · {activeSlotMeta?.description}
+                  {activeSource ? ` (${activeSource.width}×${activeSource.height})` : ' (未上传)'}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">选择要生成的母版类型</Label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {SUPER_MASTER_PRESETS.map(preset => {
+                  const selected = promptPresetId === preset.id
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setPromptPresetId(preset.id)}
+                      className={cn(
+                        'text-left rounded-xl border p-2.5 transition-all',
+                        selected
+                          ? 'border-foreground bg-foreground text-background shadow-sm'
+                          : 'border-border/80 bg-card hover:border-foreground/40'
+                      )}
+                    >
+                      <div className="text-xs font-medium">{preset.label}</div>
+                      <div className={cn('text-[10px] font-mono mt-0.5', selected ? 'text-background/80' : 'text-muted-foreground')}>
+                        {preset.id === 'current' ? activeMaster.master : preset.ratioText}
+                      </div>
+                      <div className={cn('text-[10px] mt-0.5 truncate', selected ? 'text-background/70' : 'text-muted-foreground')}>
+                        {preset.covers}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">可直接复制给 GPT 的提示词</Label>
+                <Button size="sm" className="h-7 text-xs rounded-lg" onClick={() => void copyGptPrompt()}>
+                  {promptCopied ? <Check className="h-3.5 w-3.5 mr-1" /> : <Copy className="h-3.5 w-3.5 mr-1" />}
+                  {promptCopied ? '已复制' : '一键复制提示词'}
+                </Button>
+              </div>
+              <Textarea
+                value={generatedGptPrompt}
+                readOnly
+                rows={8}
+                className="text-xs leading-relaxed font-sans rounded-xl bg-muted/30 resize-none"
+              />
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
