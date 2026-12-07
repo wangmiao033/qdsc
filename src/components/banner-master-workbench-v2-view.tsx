@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   FileArchive,
   ImagePlus,
@@ -127,21 +128,25 @@ function sortSizeKey(a: string, b: string) {
 function buildBannerMasterPrompt(group: MasterGroup, width: number, height: number) {
   const ratio = width / height
   let layoutRule = ''
-  if (ratio >= 2.2) {
+  if (ratio >= 4.0) {
+    layoutRule = '超扁细长横幅构图：画面非常扁，请主动精简掉原图最底部的多栏小字福利条，只保留核心主视觉与主标题，改为单行横向一字排开：左侧放游戏 Logo，中间放核心大字主标题与一句核心副标，右侧放主角/核心视觉元素与奖励宝箱；上下留足安全边距绝对不切字。'
+  } else if (ratio >= 2.2) {
     layoutRule = '超宽横幅长条构图：请将游戏 Logo、主角与巨兽、大字标题与核心福利横向一字排开，画面紧凑饱满，左右各留约 8% 纯场景自然延伸，不要上下堆叠。'
   } else if (ratio >= 1.45) {
     layoutRule = '宽横版构图：所有 Logo、人物、巨兽和中文文字集中在画面中心 84% 安全区内，左右两侧各留约 8% 纯场景自然延伸。'
   } else if (ratio >= 1.08) {
     layoutRule = '方横版（4:3 / 3:2）构图：画面饱满协调，所有 Logo、主体角色和中文文字完整放在画面中心 85% 安全区内，边缘做原画风自然场景延伸。'
   } else if (ratio >= 0.92) {
-    layoutRule = '正方形（1:1）构图：上方放游戏 Logo 与巨兽/背景，中间放主角与大字标题，下方放宝箱与福利卖点，所有核心内容完整放在中心 85% 安全区内。'
+    layoutRule = '正方形（1:1）构图：上方放游戏 Logo 与巨兽/背景，中间放主角与大字标题，下方放宝箱与福利卖点，所有核心内容完整放在中心 80% 安全区内，上下各留 10% 纯背景。'
+  } else if (ratio <= 0.35) {
+    layoutRule = '极瘦长竖条构图：画面非常窄，请将核心主标题改为竖排大字（或紧凑小两行），顶部放缩小的游戏 Logo，中间放主角与核心视觉主体，下方放奖励宝箱与简短核心卖点标签，左右两侧留足安全边距绝对不切字。'
   } else {
-    layoutRule = '竖版构图：上方放游戏 Logo 与巨兽，中间放主角与大字标题，下方放宝箱与福利条，所有文字和核心主体放在垂直方向中间 84% 安全区内，上下各留约 8% 纯场景自然延伸。'
+    layoutRule = '竖版构图：上方放游戏 Logo 与巨兽，中间放主角与大字标题，下方放宝箱与福利条，所有文字和核心主体放在垂直方向中间 80% 安全区内，上下各留约 10% 纯场景自然延伸。'
   }
 
-  return `严格参考我上传的原图美术风格、角色、巨兽、宝箱与所有中文文案，重新构图直接输出一张宽高比为 ${width}:${height}（目标尺寸 ${width}×${height}，${group.label}）的高清 Banner 母版图。
+  return `严格参考我上传的原图美术风格、角色、核心视觉元素与中文文案，重新构图直接输出一张宽高比为 ${width}:${height}（目标尺寸 ${width}×${height}，${group.label}）的高清 Banner 母版图。
 要求：
-1. 100% 保留原图画风和所有中文文案，文字必须清晰准确无错字。
+1. 100% 保留原图画风和核心中文文案，文字必须清晰准确无错字。
 2. ${layoutRule}
 3. 严禁白边、黑边、透明边或高斯模糊补边，边缘必须是原画风的自然场景延伸。`
 }
@@ -1043,16 +1048,46 @@ export default function BannerMasterWorkbenchV2View() {
                                 <img src={source.previewUrl} alt="" className="aspect-video w-full rounded-md border bg-zinc-100 object-cover" />
                                 <div className="mt-2 truncate text-xs font-bold" title={source.name}>{source.name}</div>
                                 <div className="mt-0.5 text-[10px] text-zinc-500">{source.width}×{source.height} · {formatBytes(source.size)}</div>
-                                <Button variant="outline" size="sm" className="mt-2 h-7 w-full text-xs" onClick={event => { event.stopPropagation(); removeSource(group.id) }}>
-                                  <Trash2 className="mr-1 h-3 w-3" />移除此母版
-                                </Button>
+                                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-xs px-2"
+                                    onClick={event => {
+                                      event.stopPropagation()
+                                      const [w, h] = group.master.split('x').map(Number)
+                                      void navigator.clipboard.writeText(buildBannerMasterPrompt(group, w, h))
+                                      toast({ title: `已复制 ${group.master} 专属话术`, description: '可直接粘贴到 OpenAI Playground 生图' })
+                                    }}
+                                  >
+                                    <Copy className="mr-1 h-3 w-3" />复制话术
+                                  </Button>
+                                  <Button variant="outline" size="sm" className="h-7 text-xs px-2" onClick={event => { event.stopPropagation(); removeSource(group.id) }}>
+                                    <Trash2 className="mr-1 h-3 w-3" />移除
+                                  </Button>
+                                </div>
                               </div>
                             ) : (
                               <div className="rounded-lg border border-dashed bg-white p-4 text-center">
                                 <Upload className="mx-auto h-5 w-5 text-zinc-500" />
                                 <div className="mt-2 text-xs font-bold">需要 {group.master}</div>
                                 <div className="mt-1 text-[10px] leading-relaxed text-zinc-500">{group.usage}</div>
-                                <Button size="sm" className="mt-3 h-7 text-xs" onClick={event => { event.stopPropagation(); inputRef.current?.click() }}>上传母版</Button>
+                                <div className="mt-3 flex items-center justify-center gap-1.5">
+                                  <Button size="sm" className="h-7 text-xs" onClick={event => { event.stopPropagation(); inputRef.current?.click() }}>上传母版</Button>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    onClick={event => {
+                                      event.stopPropagation()
+                                      const [w, h] = group.master.split('x').map(Number)
+                                      void navigator.clipboard.writeText(buildBannerMasterPrompt(group, w, h))
+                                      toast({ title: `已复制 ${group.master} 专属话术`, description: '可直接粘贴到 OpenAI Playground 生图' })
+                                    }}
+                                  >
+                                    <Copy className="mr-1 h-3 w-3" />复制话术
+                                  </Button>
+                                </div>
                               </div>
                             )}
                           </div>
