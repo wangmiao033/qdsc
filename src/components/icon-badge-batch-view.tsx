@@ -51,9 +51,10 @@ const PRESET_BADGES: Array<{ id: string; name: string; url: string }> = [
   { id: 'preset-xiao7', name: '小7', url: '/icon-badges/xiao7.png' },
   { id: 'preset-tianyuyou', name: '天宇游（曼巴）', url: '/icon-badges/tianyuyou.png' },
   { id: 'preset-corner-br', name: '虫虫', url: '/icon-badges/corner-br.png' },
+  { id: 'preset-channel-3', name: '3字角标', url: '/icon-badges/channel-3.png' },
 ]
 
-const QUICK_SIZES = [1024, 512, 256, 192, 144, 114, 96, 72, 48]
+const QUICK_SIZES = [1024, 512, 256, 200, 192, 144, 114, 96, 72, 48]
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
