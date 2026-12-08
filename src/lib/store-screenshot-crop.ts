@@ -48,6 +48,7 @@ export interface StoreScreenshotOutput {
 
 export interface StoreOutputCompressionOptions {
   maxBytes: number
+  mode?: 'jpg-fallback' | 'png-only'
 }
 
 export const STORE_OPTIONAL_MAX_FILE_BYTES = 400 * 1024
@@ -467,6 +468,45 @@ async function encodeStoreScreenshot(
       blob: pngBlob,
       extension: 'png' as const,
       compressed: false,
+      originalSize: pngBlob.size,
+    }
+  }
+
+  if (compression.mode === 'png-only') {
+    // 保持 PNG 格式，通过渐进色彩量化（降低色阶位数）压缩到目标体积以内
+    const steps = [12, 16, 20, 24, 32, 40, 48, 64, 80, 96]
+    const ctx = canvas.getContext('2d')
+    let best: Blob = pngBlob
+    if (ctx) {
+      const origData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const tmp = document.createElement('canvas')
+      tmp.width = canvas.width
+      tmp.height = canvas.height
+      const tctx = tmp.getContext('2d')
+      if (tctx) {
+        for (const step of steps) {
+          const imgData = new ImageData(new Uint8ClampedArray(origData.data), canvas.width, canvas.height)
+          const d = imgData.data
+          for (let i = 0; i < d.length; i += 4) {
+            d[i] = Math.min(255, Math.round(d[i] / step) * step)
+            d[i + 1] = Math.min(255, Math.round(d[i + 1] / step) * step)
+            d[i + 2] = Math.min(255, Math.round(d[i + 2] / step) * step)
+          }
+          tctx.putImageData(imgData, 0, 0)
+          const candidate = await canvasToPngBlob(tmp)
+          if (candidate.size < best.size) {
+            best = candidate
+          }
+          if (candidate.size <= compression.maxBytes) {
+            break
+          }
+        }
+      }
+    }
+    return {
+      blob: best,
+      extension: 'png' as const,
+      compressed: true,
       originalSize: pngBlob.size,
     }
   }

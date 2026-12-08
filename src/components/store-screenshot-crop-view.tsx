@@ -187,6 +187,7 @@ export default function StoreScreenshotCropView() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [isZipping, setIsZipping] = useState(false)
   const [enableOptionalCompression, setEnableOptionalCompression] = useState(false)
+  const [lastPresetTag, setLastPresetTag] = useState<string | null>(null)
   const [showSafeZone, setShowSafeZone] = useState(true)
   const [promptDialogOpen, setPromptDialogOpen] = useState(false)
   const [promptPresetId, setPromptPresetId] = useState<SuperMasterPresetId>('portrait-main')
@@ -671,6 +672,7 @@ export default function StoreScreenshotCropView() {
     invalidateOutputs()
     setIsGenerating(true)
     setLastGenerateMode(mode)
+    setLastPresetTag(null)
 
     const compression = enableOptionalCompression
       ? { maxBytes: STORE_OPTIONAL_MAX_FILE_BYTES }
@@ -708,9 +710,58 @@ export default function StoreScreenshotCropView() {
       const compressionHint = enableOptionalCompression
         ? `400 KB 备选压缩：处理 ${compressedCount} 张，其余保持 PNG`
         : null
-      toast({
+    toast({
         title: `已生成 ${nextOutputs.length} 张`,
         description: [sizeHint, compressionHint].filter(Boolean).join(' · '),
+      })
+    }
+  }
+
+  const runGeneratePreset608Png500KB = async () => {
+    if (!allReady) {
+      toast({
+        title: '请先上传 5 张商店截图',
+        description: `当前 ${uploadedCount}/${STORE_SLOT_COUNT} 张`,
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const targetSizes = STORE_OUTPUT_SIZES.filter(size => size.key === '608x1080')
+    const maxBytes = 500 * 1024
+
+    invalidateOutputs()
+    setIsGenerating(true)
+    setLastGenerateMode('current')
+    setLastPresetTag('608x1080_PNG_500KB')
+
+    const { outputs: nextOutputs, failed } = await generateStoreScreenshotOutputs(
+      sourcesList,
+      adjusts,
+      targetSizes,
+      setProgress,
+      { maxBytes, mode: 'png-only' }
+    )
+
+    setOutputs(nextOutputs)
+    setOutputsStale(false)
+    setIsGenerating(false)
+
+    const compressedCount = nextOutputs.filter(output => output.compressed).length
+    const oversizedCount = nextOutputs.filter(output => output.blob.size > maxBytes).length
+
+    if (failed > 0) {
+      toast({ title: `完成 ${nextOutputs.length} 张，失败 ${failed} 张`, variant: 'destructive' })
+    } else if (oversizedCount > 0) {
+      toast({
+        title: `已生成 ${nextOutputs.length} 张 PNG，仍有 ${oversizedCount} 张超过 500 KB`,
+        description: '图片纹理较复杂，已应用最大 PNG 色彩量化压缩',
+        variant: 'destructive',
+      })
+    } else {
+      toast({
+        title: `已生成 ${nextOutputs.length} 张 608×1080 竖版五图（PNG ≤500KB）`,
+        description: compressedCount > 0 ? `其中 ${compressedCount} 张已自动压缩至 500 KB 以内` : '全部原生 PNG 均在 500 KB 以内',
       })
     }
   }
@@ -731,8 +782,9 @@ export default function StoreScreenshotCropView() {
   const zipFileName = useMemo(() => {
     if (outputs.length === 0) return null
     const base = buildStoreScreenshotZipFileName(outputs, zipPackOptions)
+    if (lastPresetTag) return base.replace(/\.zip$/i, `_${lastPresetTag}.zip`)
     return enableOptionalCompression ? base.replace(/\.zip$/i, '_400KB.zip') : base
-  }, [outputs, zipPackOptions, enableOptionalCompression])
+  }, [outputs, zipPackOptions, enableOptionalCompression, lastPresetTag])
 
   const downloadZip = async () => {
     if (outputs.length === 0 || isZipping) return
@@ -1111,6 +1163,14 @@ export default function StoreScreenshotCropView() {
                 onClick={() => void runGenerate('all')}
               >
                 生成全部尺寸（{STORE_TOTAL_OUTPUTS} 张）
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full h-8 rounded-lg text-xs border-primary/40 text-primary hover:bg-primary/5"
+                disabled={!allReady || isGenerating || isReading}
+                onClick={() => void runGeneratePreset608Png500KB()}
+              >
+                一键生成 608×1080 竖版五图（PNG ≤500KB）
               </Button>
               {isGenerating && <Progress value={progress} className="h-1.5" />}
               {outputs.length > 0 && (
