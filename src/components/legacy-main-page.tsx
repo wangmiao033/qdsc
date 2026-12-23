@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
-  LayoutDashboard, Database, ListChecks, ClipboardCheck, FileDown, FileUp,
+  Menu, LayoutDashboard, Database, ListChecks, ClipboardCheck, FileDown, FileUp,
   Plus, Pencil, Trash2, Search, Filter, ChevronLeft, ChevronRight,
   AlertTriangle, CheckCircle2, XCircle, Info, Copy, Check, Download,
   Upload, Loader2, BarChart3, Clock, AlertOctagon, X, Layers, Zap, Target, ArrowRight, ArrowDown,
@@ -775,6 +775,9 @@ function DigestView() {
 // ========== Main Page ==========
 export default function WorkflowApp() {
   const [activeTab, setActiveTab] = useState('dashboard')
+  const [navOpen, setNavOpen] = useState(false)
+  const [batchReady, setBatchReady] = useState(false)
+  const [bannerSize, setBannerSize] = useState('')
   const [navSearch, setNavSearch] = useState('')
   const [batches, setBatches] = useState<Batch[]>([])
   const [currentBatchId, setCurrentBatchId] = useState<string>('')
@@ -807,13 +810,17 @@ export default function WorkflowApp() {
         const safeBatches = Array.isArray(batchData) ? batchData : []
         setBatches(safeBatches)
         if (safeBatches.length > 0 && !currentBatchId) {
-          setCurrentBatchId(safeBatches[0].id)
+          let lastBatch = ''
+          try { lastBatch = localStorage.getItem('qdsc_last_batch') || '' } catch {}
+          setCurrentBatchId(safeBatches.find(b => b.id === lastBatch)?.id || safeBatches[0].id)
         }
         setSpecsData(normalizeSpecsData(specData))
       } catch (error) {
         console.error('[qdsc] failed to load initial workflow data', error)
         setBatches([])
         setSpecsData(emptySpecsData)
+      } finally {
+        setBatchReady(true)
       }
     })()
   }, [])
@@ -835,7 +842,15 @@ export default function WorkflowApp() {
     }
   }
 
+  useEffect(() => {
+    if (currentBatchId) {
+      try { localStorage.setItem('qdsc_last_batch', currentBatchId) } catch {}
+    }
+  }, [currentBatchId])
+
   const handleTabChange = useCallback((view: string) => {
+    setNavOpen(false)
+    if (view !== 'bannerCrop') setBannerSize('')
     if (!NAV_IDS.has(view)) return
     setActiveTab(view)
 
@@ -872,9 +887,10 @@ export default function WorkflowApp() {
   )
 
   return (
-    <div className="flex h-screen bg-[#eef2f6] text-zinc-950">
+    <div className={`flex h-dvh bg-[#eef2f6] text-zinc-950 ${activeTab === 'bannerCrop' ? 'banner-shell' : ''}`}>
       {/* Sidebar */}
-      <aside className="flex w-[76px] shrink-0 flex-col overflow-hidden border-r border-zinc-200/90 bg-[#fbfcff] shadow-[10px_0_34px_rgba(15,23,42,0.07)] sm:w-[272px]">
+      {navOpen && <button aria-label="关闭导航" className="fixed inset-0 z-30 bg-slate-950/35 lg:hidden" onClick={() => setNavOpen(false)} />}
+      <aside data-open={navOpen} className="flex w-[76px] shrink-0 flex-col overflow-hidden border-r border-zinc-200/90 bg-[#fbfcff] shadow-[10px_0_34px_rgba(15,23,42,0.07)] sm:w-[272px]">
         <div className="border-b border-zinc-200/90 p-3 sm:p-4">
           <div className="flex items-center justify-center gap-3 sm:justify-start">
             <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-zinc-950 text-white shadow-md shadow-zinc-950/15 ring-1 ring-white/20">
@@ -979,7 +995,8 @@ export default function WorkflowApp() {
       <main className="min-w-0 flex-1 overflow-auto bg-[#eef2f6]">
         <div className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-3 border-b border-zinc-200/90 bg-[#fbfcff]/95 px-3 py-2 shadow-sm shadow-zinc-950/[0.03] backdrop-blur sm:gap-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-800 shadow-sm">
+            <button aria-label="打开导航" className="hidden size-9 items-center justify-center rounded-lg border bg-white in-[.banner-shell]:max-lg:flex" onClick={() => setNavOpen(true)}><Menu size={18} /></button>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-800 shadow-sm in-[.banner-shell]:max-lg:hidden">
               <activeNavEntry.item.icon className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -1015,8 +1032,8 @@ export default function WorkflowApp() {
               刷新
             </Button>
             {batches.length > 0 ? (
-              <Select value={currentBatchId} onValueChange={setCurrentBatchId}>
-                <SelectTrigger className="hidden h-9 w-[280px] rounded-lg border-zinc-200 bg-white text-xs font-bold text-zinc-700 shadow-sm md:flex">
+              <Select value={currentBatchId} onValueChange={id => { setBannerSize(''); setCurrentBatchId(id) }}>
+                <SelectTrigger className="hidden in-[.banner-shell]:max-md:flex in-[.banner-shell]:max-md:max-w-[42vw] h-9 w-[280px] rounded-lg border-zinc-200 bg-white text-xs font-bold text-zinc-700 shadow-sm md:flex">
                   <PackageOpen className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                   <SelectValue placeholder="选择批次" />
                 </SelectTrigger>
@@ -1049,6 +1066,11 @@ export default function WorkflowApp() {
             onBatchChange={setCurrentBatchId}
             onRefresh={refreshAll}
             onNavigateToIconCrop={() => handleTabChange('iconCrop')}
+            onNavigateToBannerCrop={(size, id) => {
+              setCurrentBatchId(id)
+              setBannerSize(size)
+              handleTabChange('bannerCrop')
+            }}
           />
         )}
         {activeTab === 'sizeWorkflow' && (
@@ -1089,7 +1111,7 @@ export default function WorkflowApp() {
           <IconCropView />
         )}
         {activeTab === 'bannerCrop' && (
-          <BannerCropSuiteView />
+          batchReady ? <BannerCropSuiteView batch={currentBatch} initialSize={bannerSize} onRefresh={refreshAll} /> : <div className="p-6 text-sm">正在载入批次…</div>
         )}
         {activeTab === 'aiSafeOutpaint' && (
           <AiSafeOutpaintView />
@@ -3395,7 +3417,7 @@ function LogsView({ batchId, onRefresh }: {
               <div className="space-y-1.5 ml-1">
                 {dateLogs.map(log => {
                   const cfg = actionLabels[log.action] || actionLabels.other
-                  let metaInfo: Record<string, unknown> = {}
+                  let metaInfo: Record<string, string | number> = {}
                   try { metaInfo = log.meta ? JSON.parse(log.meta) : {} } catch {}
 
                   return (

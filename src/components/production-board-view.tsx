@@ -176,7 +176,7 @@ export default function ProductionBoardView({
   onBatchChange: (id: string) => void
   onRefresh: () => void
   onNavigateToIconCrop?: () => void
-  onNavigateToBannerCrop?: () => void
+  onNavigateToBannerCrop?: (size: string, batchId: string) => void
 }) {
   const [step, setStep] = useState(1) // 1=渠道准备, 2=快速建任务, 3=制作看板, 4=交付总览
   const [boardData, setBoardData] = useState<BoardData | null>(null)
@@ -219,7 +219,7 @@ export default function ProductionBoardView({
       setBoardData(data)
 
       // Auto-select all channels that have specs
-      const channelsWithSpecs = new Set(data.channels.map((c: ChannelData) => c.channel))
+      const channelsWithSpecs = new Set<string>(data.channels.map((c: ChannelData) => c.channel))
       const autoSelected = TARGET_CHANNEL_GROUPS.flatMap(g =>
         g.channels.flatMap(c => resolveDbChannels(c.main, c.aliases, [...channelsWithSpecs]))
       )
@@ -1253,7 +1253,7 @@ export default function ProductionBoardView({
                                       description: `${group.width}x${group.height} ${group.format} 已复制，正在跳转到${toolLabel}...`,
                                     })
                                     if (cropTool === 'banner') {
-                                      onNavigateToBannerCrop?.()
+                                      onNavigateToBannerCrop?.(`${group.width}x${group.height}`, createdBatchId)
                                     } else {
                                       onNavigateToIconCrop?.()
                                     }

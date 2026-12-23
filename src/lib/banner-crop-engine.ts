@@ -1,3 +1,4 @@
+import { alignment, cropRect, type Position, type FocalPoint } from '@/lib/banner-geometry'
 import {
   findBestMasterGroupForSource,
   findMasterGroupForTargetSize,
@@ -7,7 +8,7 @@ import {
 
 export type OutputFormat = 'jpg' | 'png' | 'webp'
 export type CropMode = 'cover' | 'contain'
-export type FocalPoint = 'center' | 'top' | 'bottom' | 'left' | 'right'
+export type { FocalPoint } from '@/lib/banner-geometry'
 
 export interface BannerSource {
   id: string
@@ -42,6 +43,8 @@ export interface BannerOutput {
 
 export interface BannerCropSettings {
   cropMode: CropMode
+  position?: Position
+  maxKB?: number
   focalPoint: FocalPoint
   outputFormat: OutputFormat
   quality: number
@@ -185,12 +188,6 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: numb
   })
 }
 
-function getFocalRatio(point: FocalPoint) {
-  if (point === 'top' || point === 'left') return 0
-  if (point === 'bottom' || point === 'right') return 1
-  return 0.5
-}
-
 export type BannerOutputLayout = 'bySource' | 'flat'
 
 export function getUniquePath(path: string, usedPaths: Set<string>) {
@@ -309,29 +306,35 @@ export async function drawBannerCrop(
     const dy = (target.height - drawHeight) / 2
     ctx.drawImage(image, dx, dy, drawWidth, drawHeight)
   } else {
-    const sourceRatio = source.width / source.height
-    const targetRatio = target.width / target.height
-    let sx = 0
-    let sy = 0
-    let sw = source.width
-    let sh = source.height
-    const ratio = getFocalRatio(settings.focalPoint)
-
-    if (sourceRatio > targetRatio) {
-      sw = source.height * targetRatio
-      sx = (source.width - sw) * (
-        settings.focalPoint === 'left' ? 0 : settings.focalPoint === 'right' ? 1 : ratio
-      )
-    } else {
-      sh = source.width / targetRatio
-      sy = (source.height - sh) * (
-        settings.focalPoint === 'top' ? 0 : settings.focalPoint === 'bottom' ? 1 : ratio
-      )
-    }
+    const { sx, sy, sw, sh } = cropRect(source, target, settings.position ?? alignment(settings.focalPoint))
     ctx.drawImage(image, sx, sy, sw, sh, 0, 0, target.width, target.height)
   }
 
-  return canvasToBlob(canvas, getMimeType(settings.outputFormat), settings.quality / 100)
+  const mime = getMimeType(settings.outputFormat)
+  const encode = async (quality: number) => {
+    const blob = await canvasToBlob(canvas, mime, quality / 100)
+    if (!blob.size || blob.type !== mime) throw new Error('浏览器不支持该格式')
+    return blob
+  }
+  const initial = await encode(settings.quality)
+  const limit = (settings.maxKB || 0) * 1024
+  if (!limit || initial.size <= limit) return initial
+  if (settings.outputFormat === 'png') throw new Error('PNG 超出大小限制，请优化原图或更换允许的格式')
+  let lo = 10
+  let hi = settings.quality - 1
+  let best: Blob | undefined
+  while (lo <= hi) {
+    const q = Math.floor((lo + hi) / 2)
+    const blob = await encode(q)
+    if (blob.size <= limit) {
+      best = blob
+      lo = q + 1
+    } else {
+      hi = q - 1
+    }
+  }
+  if (!best) throw new Error('压缩后仍超出大小限制')
+  return best
 }
 
 export interface GenerateBannerOutputsResult {

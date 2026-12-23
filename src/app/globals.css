@@ -143,3 +143,13 @@
     font: inherit;
   }
 }
+
+/* Give the crop canvas priority on smaller screens. */
+.banner-shell > aside { width: 200px; }
+.banner-shell > aside nav button { height: 36px; font-size: 13px; }
+.banner-shell > aside nav button > span:last-child { display: inline; }
+.banner-shell > aside nav button { justify-content: flex-start; gap: 10px; padding-inline: 10px; }
+@media (max-width: 1023px) {
+  .banner-shell > aside { display: none; }
+  .banner-shell > aside[data-open="true"] { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 40; }
+}

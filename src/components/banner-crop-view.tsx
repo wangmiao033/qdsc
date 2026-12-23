@@ -1,5 +1,6 @@
 'use client'
 
+import { alignment, cropRect } from '@/lib/banner-geometry'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check, CheckCircle2, Crop, Database, Download, FileArchive, ImagePlus, Loader2, RefreshCw,
@@ -183,12 +184,6 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: numb
       else reject(new Error('图片编码失败'))
     }, mimeType, quality)
   })
-}
-
-function getFocalRatio(point: FocalPoint) {
-  if (point === 'top' || point === 'left') return 0
-  if (point === 'bottom' || point === 'right') return 1
-  return 0.5
 }
 
 function findBestMasterGroup(source: BannerSource) {
@@ -856,21 +851,7 @@ export default function BannerCropView() {
       const dy = (target.height - drawHeight) / 2
       ctx.drawImage(image, dx, dy, drawWidth, drawHeight)
     } else {
-      const sourceRatio = source.width / source.height
-      const targetRatio = target.width / target.height
-      let sx = 0
-      let sy = 0
-      let sw = source.width
-      let sh = source.height
-      const ratio = getFocalRatio(focalPoint)
-
-      if (sourceRatio > targetRatio) {
-        sw = source.height * targetRatio
-        sx = (source.width - sw) * (focalPoint === 'left' ? 0 : focalPoint === 'right' ? 1 : ratio)
-      } else {
-        sh = source.width / targetRatio
-        sy = (source.height - sh) * (focalPoint === 'top' ? 0 : focalPoint === 'bottom' ? 1 : ratio)
-      }
+      const { sx, sy, sw, sh } = cropRect(source, target, alignment(focalPoint))
       ctx.drawImage(image, sx, sy, sw, sh, 0, 0, target.width, target.height)
     }
 
