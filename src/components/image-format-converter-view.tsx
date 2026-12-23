@@ -342,14 +342,14 @@ export default function ImageFormatConverterView() {
   }
 
   return (
-    <div className="p-4 space-y-4 max-w-6xl">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <FileDown className="h-5 w-5 text-primary" />
-            图片格式转换
-          </h2>
-          <p className="text-xs text-muted-foreground">批量输出 PNG / JPG / WebP</p>
+    <div className="mx-auto max-w-[1500px] space-y-4 p-4 md:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <div className="rounded-lg bg-violet-600 p-2 text-white"><FileDown className="h-5 w-5" /></div>
+          <div>
+            <h2 className="text-xl font-black text-zinc-950">图片格式转换</h2>
+            <p className="mt-0.5 text-xs font-semibold text-zinc-500">批量输出 PNG / JPG / WebP</p>
+          </div>
         </div>
         <Button variant="outline" size="sm" onClick={resetAll} disabled={files.length === 0 && outputs.length === 0}>
           <RefreshCw className="h-3.5 w-3.5 mr-1" />
@@ -357,19 +357,19 @@ export default function ImageFormatConverterView() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="xl:col-span-4 space-y-4">
-          <Card>
-            <CardHeader className="pb-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0 space-y-4">
+          <Card className="gap-4 rounded-xl border-zinc-200 py-4 shadow-sm">
+            <CardHeader className="px-4">
               <CardTitle className="text-sm flex items-center gap-2">
                 <Upload className="h-4 w-4" />
                 上传图片
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="px-4 space-y-3">
               <div
                 className={`relative border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all ${
-                  isDragging ? 'border-primary bg-primary/5' : 'border-muted-foreground/25 hover:border-primary/40 hover:bg-muted/20'
+                  isDragging ? 'border-violet-500 bg-violet-50' : 'border-zinc-300 hover:border-violet-400 hover:bg-violet-50/50'
                 }`}
                 onDrop={handleDrop}
                 onDragOver={(event) => {
@@ -408,7 +408,7 @@ export default function ImageFormatConverterView() {
                   </>
                 ) : (
                   <>
-                    <Upload className="h-9 w-9 mx-auto text-muted-foreground" />
+                    <Upload className="h-9 w-9 mx-auto text-violet-600" />
                     <div className="text-sm font-medium mt-3">拖入图片或点击选择</div>
                     <div className="text-xs text-muted-foreground mt-1">PNG / JPG / WebP / GIF / BMP / SVG</div>
                   </>
@@ -434,18 +434,18 @@ export default function ImageFormatConverterView() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="pb-3">
+          <Card className="gap-4 rounded-xl border-zinc-200 py-4 shadow-sm">
+            <CardHeader className="px-4">
               <CardTitle className="text-sm flex items-center gap-2">
                 <Settings2 className="h-4 w-4" />
                 输出设置
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="px-4 space-y-4">
               <div className="space-y-1.5">
                 <Label className="text-xs">目标格式</Label>
                 <Select value={targetFormat} onValueChange={(value) => setTargetFormat(value as OutputFormat)}>
-                  <SelectTrigger className="h-9">
+                  <SelectTrigger className="h-9 w-full bg-white">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -469,7 +469,7 @@ export default function ImageFormatConverterView() {
               <div className="space-y-1.5">
                 <Label className="text-xs">透明区域</Label>
                 <Select value={backgroundMode} onValueChange={(value) => setBackgroundMode(value as BackgroundMode)}>
-                  <SelectTrigger className="h-9">
+                  <SelectTrigger className="h-9 w-full bg-white">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -499,7 +499,7 @@ export default function ImageFormatConverterView() {
               <div className="space-y-1.5">
                 <Label className="text-xs">文件名</Label>
                 <Select value={namingMode} onValueChange={(value) => setNamingMode(value as NamingMode)}>
-                  <SelectTrigger className="h-9">
+                  <SelectTrigger className="h-9 w-full bg-white">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -517,7 +517,7 @@ export default function ImageFormatConverterView() {
                 )}
               </div>
 
-              <Button className="w-full" onClick={handleConvert} disabled={files.length === 0 || isConverting || isReading}>
+              <Button className="w-full bg-violet-600 hover:bg-violet-700" onClick={handleConvert} disabled={files.length === 0 || isConverting || isReading}>
                 {isConverting ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <FileDown className="h-4 w-4 mr-1" />}
                 {isConverting ? '转换中...' : `开始转换 (${files.length} 个文件)`}
               </Button>
@@ -526,9 +526,9 @@ export default function ImageFormatConverterView() {
           </Card>
         </div>
 
-        <div className="xl:col-span-8 space-y-4">
-          <Card>
-            <CardHeader className="pb-3">
+        <div className="min-w-0 space-y-4">
+          <Card className="gap-4 rounded-xl border-zinc-200 py-4 shadow-sm">
+            <CardHeader className="px-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-sm flex items-center gap-2">
@@ -545,15 +545,15 @@ export default function ImageFormatConverterView() {
                 )}
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="px-4">
               {files.length === 0 ? (
                 <div className="h-52 flex items-center justify-center text-sm text-muted-foreground border rounded-lg bg-muted/20">
                   还没有图片
                 </div>
               ) : (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[460px] overflow-y-auto pr-1">
+                <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 max-h-[460px] overflow-y-auto pr-1">
                   {files.map(file => (
-                    <div key={file.id} className="group relative border rounded-md overflow-hidden bg-card">
+                    <div key={file.id} className="group relative min-w-0 border rounded-md overflow-hidden bg-card">
                       <div className="aspect-square bg-muted/30 flex items-center justify-center">
                         <img src={file.previewUrl} alt={file.name} className="max-w-full max-h-full object-contain" />
                       </div>
@@ -580,8 +580,8 @@ export default function ImageFormatConverterView() {
           </Card>
 
           {outputs.length > 0 && (
-            <Card>
-              <CardHeader className="pb-3">
+            <Card className="gap-4 rounded-xl border-zinc-200 py-4 shadow-sm">
+              <CardHeader className="px-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <CardTitle className="text-sm flex items-center gap-2">
@@ -598,7 +598,7 @@ export default function ImageFormatConverterView() {
                   </Button>
                 </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="px-4">
                 <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                   {outputs.map(output => (
                     <div key={output.id} className="flex items-center gap-3 border rounded-md p-2">
@@ -632,7 +632,7 @@ export default function ImageFormatConverterView() {
                   跳过 {failed.length} 个文件
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-1 pb-3">
+              <CardContent className="px-4 space-y-1 pb-3">
                 {failed.map((item, index) => (
                   <div key={`${item.sourceName}-${index}`} className="text-xs text-amber-800 flex items-center justify-between gap-3">
                     <span className="truncate">{item.sourceName}</span>

@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Menu, Database, ListChecks, ClipboardCheck, FileDown, FileUp,
   Plus, Pencil, Trash2, Search, Filter, ChevronLeft, ChevronRight,
   CheckCircle2, XCircle, Info, Copy, Check, Download,
-  Upload, Loader2, BarChart3, AlertOctagon, X, Layers, Zap, Target, ArrowRight, ArrowDown,
+  Upload, Loader2, AlertOctagon, X, Layers, Zap, Target, ArrowRight, ArrowDown,
   RefreshCw, ImagePlus, FileImage, Eye, ScrollText,
   Star, Settings, Crop, PlusCircle, Minus, Move, Maximize2, Ruler, Smartphone, PackageOpen, Sparkles
 } from 'lucide-react'
@@ -37,6 +37,7 @@ import BannerCropSuiteView from '@/components/banner-crop-suite-view'
 import AiSafeOutpaintView from '@/components/ai-safe-outpaint-view'
 import StoreScreenshotCropView from '@/components/store-screenshot-crop-view'
 import ImageFormatConverterView from '@/components/image-format-converter-view'
+import JiuyouSpecValidator from '@/components/jiuyou-spec-validator'
 import QuickResizeView from '@/components/quick-resize-view'
 import ProductionBoardView from '@/components/production-board-view'
 import SizeBasedWorkflowView from '@/components/size-based-workflow-view'
@@ -150,6 +151,7 @@ const NAV_GROUPS = [
       { id: 'storeScreenshot', label: '商店五图母版裁剪', icon: Smartphone },
       { id: 'quickResize', label: '快速改图', icon: Zap },
       { id: 'imageConvert', label: '格式转换', icon: FileDown },
+      { id: 'jiuyouSpecs', label: '九游规格整理', icon: Ruler },
     ],
   },
   {
@@ -298,6 +300,8 @@ function normalizeSpecsData(data: unknown): typeof emptySpecsData {
 export default function WorkflowApp() {
   const [activeTab, setActiveTab] = useState('')
   const [navOpen, setNavOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const currentItem = useRef<HTMLButtonElement>(null)
   const [batchReady, setBatchReady] = useState(false)
   const [bannerSize, setBannerSize] = useState('')
   const [navSearch, setNavSearch] = useState('')
@@ -310,15 +314,40 @@ export default function WorkflowApp() {
   }>(emptySpecsData)
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    const frame = window.requestAnimationFrame(() => {
-      const initialView = getInitialViewFromBrowser()
-      setActiveTab(prev => prev === initialView ? prev : initialView)
-    })
-
-    return () => window.cancelAnimationFrame(frame)
+    const syncView = () => {
+      setActiveTab(getInitialViewFromBrowser())
+      setNavOpen(false)
+    }
+    syncView()
+    window.addEventListener('popstate', syncView)
+    window.addEventListener('hashchange', syncView)
+    return () => {
+      window.removeEventListener('popstate', syncView)
+      window.removeEventListener('hashchange', syncView)
+    }
   }, [])
+
+  useEffect(() => {
+    if (!navSearch) currentItem.current?.scrollIntoView({ block: 'nearest' })
+  }, [activeTab, navOpen, navSearch])
+
+  useEffect(() => {
+    if (!navOpen) return
+    const trigger = menuButton.current
+    currentItem.current?.focus({ preventScroll: true })
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavOpen(false)
+    }
+    const desktop = window.matchMedia('(min-width: 1024px)')
+    const closeMenu = () => setNavOpen(false)
+    desktop.addEventListener('change', closeMenu)
+    window.addEventListener('keydown', dismiss)
+    return () => {
+      desktop.removeEventListener('change', closeMenu)
+      window.removeEventListener('keydown', dismiss)
+      trigger?.focus({ preventScroll: true })
+    }
+  }, [navOpen])
 
   useEffect(() => {
     ;(async () => {
@@ -372,6 +401,7 @@ export default function WorkflowApp() {
 
   const handleTabChange = useCallback((view: string) => {
     setNavOpen(false)
+    setNavSearch('')
     if (view !== 'bannerCrop') setBannerSize('')
     if (!NAV_IDS.has(view)) return
     setActiveTab(view)
@@ -409,29 +439,29 @@ export default function WorkflowApp() {
   )
 
   return (
-    <div className={`flex h-dvh bg-[#eef2f6] text-zinc-950 ${activeTab === 'bannerCrop' ? 'banner-shell' : ''}`}>
-      {/* Sidebar */}
+    <div className="flex h-dvh bg-[#f6f7fb] text-zinc-900">
       {navOpen && <button aria-label="关闭导航" className="fixed inset-0 z-30 bg-slate-950/35 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside data-open={navOpen} className="flex w-[76px] shrink-0 flex-col overflow-hidden border-r border-zinc-200/90 bg-[#fbfcff] shadow-[10px_0_34px_rgba(15,23,42,0.07)] sm:w-[272px]">
-        <div className="border-b border-zinc-200/90 p-3 sm:p-4">
-          <div className="flex items-center justify-center gap-3 sm:justify-start">
-            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-zinc-950 text-white shadow-md shadow-zinc-950/15 ring-1 ring-white/20">
-              <BarChart3 className="h-5 w-5" />
-            </div>
-            <div className="hidden min-w-0 sm:block">
-              <h1 className="text-[17px] font-extrabold leading-tight text-zinc-950">素材工作台</h1>
-              <p className="mt-0.5 text-xs font-semibold text-zinc-500">游戏素材流程管理</p>
-            </div>
+      <aside
+        id="workflow-nav"
+        data-open={navOpen}
+        className="fixed inset-y-0 left-0 z-40 hidden w-[200px] shrink-0 flex-col border-r border-zinc-200 bg-white data-[open=true]:flex lg:static lg:flex"
+      >
+        <div className="flex h-[82px] shrink-0 items-center gap-3 border-b border-zinc-100 px-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-950 text-sm font-black text-white">▥</div>
+          <div>
+            <div className="text-sm font-black">素材工作台</div>
+            <div className="text-[10px] font-semibold text-zinc-400">游戏素材综合管理</div>
           </div>
         </div>
-        <div className="hidden border-b border-zinc-200/90 p-3 sm:block">
+        <div className="relative border-b border-zinc-100 p-3">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-            <Input
+            <input
+              type="text"
+              aria-label="搜索功能"
               value={navSearch}
               onChange={event => setNavSearch(event.target.value)}
               placeholder="搜索功能..."
-              className="h-9 rounded-lg border-zinc-200 bg-zinc-50/90 pl-8 pr-8 text-xs font-semibold shadow-inner shadow-zinc-950/[0.02] focus-visible:bg-white"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-2 pl-3 pr-8 text-xs font-semibold placeholder:text-zinc-400 focus:border-violet-400 focus:bg-white focus:outline-none"
             />
             {navSearch && (
               <button
@@ -445,36 +475,30 @@ export default function WorkflowApp() {
             )}
           </div>
         </div>
-        <nav className="flex-1 space-y-2 overflow-y-auto p-2 sm:space-y-4 sm:p-3">
+        <nav aria-label="功能导航" className="flex-1 overflow-y-auto px-2 py-3">
           {filteredNavGroups.length > 0 ? filteredNavGroups.map(group => (
-            <div key={group.label} className="space-y-1">
-              <div className="hidden px-2 pb-1 pt-1 text-[11px] font-bold text-zinc-400 sm:block">
-                {group.label}
+            <div key={group.label} className="mb-4">
+              <div className="mb-1 px-2 text-[10px] font-black text-zinc-400">{group.label}</div>
+              <div className="space-y-1">
+                {group.items.map(item => {
+                  const active = activeTab === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      ref={active ? currentItem : undefined}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => handleTabChange(item.id)}
+                      title={item.label}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold transition-colors ${active ? 'bg-zinc-950 text-white shadow-sm' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'}`}
+                    >
+                      <span aria-hidden="true" className={`flex h-4 w-4 shrink-0 items-center justify-center text-[10px] ${active ? 'text-violet-300' : 'text-zinc-400'}`}>{active ? '✓' : '◇'}</span>
+                      <span>{item.label}</span>
+                      {active && item.id === 'jiuyouSpecs' && <span aria-hidden="true" className="ml-auto rounded bg-violet-500 px-1.5 py-0.5 text-[9px] font-black text-white">九游</span>}
+                    </button>
+                  )
+                })}
               </div>
-              {group.items.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={activeTab === item.id ? 'page' : undefined}
-                  onClick={() => handleTabChange(item.id)}
-                  title={item.label}
-                  className={`group relative flex h-11 w-full items-center justify-center gap-0 rounded-lg px-0 text-sm font-semibold transition-all sm:h-auto sm:justify-start sm:gap-3 sm:px-2.5 sm:py-2.5 ${
-                    activeTab === item.id
-                      ? 'bg-zinc-950 text-white shadow-md shadow-zinc-950/15'
-                      : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
-                  }`}
-                >
-                  {activeTab === item.id && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-cyan-300" />}
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                    activeTab === item.id
-                      ? 'bg-white/15 text-white'
-                      : 'bg-zinc-100 text-zinc-500 group-hover:bg-white group-hover:text-zinc-950'
-                  }`}>
-                    <item.icon className="h-4 w-4" />
-                  </span>
-                  <span className="hidden truncate sm:inline">{item.label}</span>
-                </button>
-              ))}
             </div>
           )) : (
             <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50 px-3 py-8 text-center text-xs font-semibold text-zinc-400">
@@ -482,72 +506,42 @@ export default function WorkflowApp() {
             </div>
           )}
         </nav>
-        {/* Current batch summary */}
-        {batches.length > 0 && (
-          <div className="hidden border-t border-zinc-200/90 bg-zinc-50/80 p-3 sm:block">
-            <div className="rounded-lg border border-zinc-200 bg-white p-2.5 shadow-sm shadow-zinc-950/[0.04]">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="px-0 text-[11px] font-bold text-zinc-500">当前批次</Label>
-                <Badge variant="outline" className="h-5 bg-zinc-50 px-1.5 text-[10px] font-bold text-zinc-500">
-                  {batches.length} 个
-                </Badge>
-              </div>
-              <div className="mt-2 flex items-start gap-2 rounded-md border border-zinc-100 bg-zinc-50 px-2 py-2">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-950 text-white">
-                  <PackageOpen className="h-3.5 w-3.5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-extrabold text-zinc-950">
-                    {currentBatch?.gameName || '暂无批次'}
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] font-semibold text-zinc-500">
-                    {currentBatch?.batchName || '请先创建批次'}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-2 text-[10px] font-semibold text-zinc-400">
-                批次切换已整合到顶部栏
-              </div>
-            </div>
-          </div>
-        )}
       </aside>
 
-      {/* Main Content */}
-      <main className="min-w-0 flex-1 overflow-auto bg-[#eef2f6]">
-        <div className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-3 border-b border-zinc-200/90 bg-[#fbfcff]/95 px-3 py-2 shadow-sm shadow-zinc-950/[0.03] backdrop-blur sm:gap-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <button aria-label="打开导航" className="hidden size-9 items-center justify-center rounded-lg border bg-white in-[.banner-shell]:max-lg:flex" onClick={() => setNavOpen(true)}><Menu size={18} /></button>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-800 shadow-sm in-[.banner-shell]:max-lg:hidden">
-              <activeNavEntry.item.icon className="h-4 w-4" />
-            </div>
+      <main inert={navOpen} className="min-w-0 flex-1 overflow-auto">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-zinc-200 bg-white/95 px-3 backdrop-blur md:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button ref={menuButton} type="button" aria-label="打开导航" aria-controls="workflow-nav" aria-expanded={navOpen} className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-white lg:hidden" onClick={() => setNavOpen(true)}>
+              <Menu size={16} />
+            </button>
+            <activeNavEntry.item.icon className="hidden h-4 w-4 shrink-0 text-violet-600 sm:block" />
             <div className="min-w-0">
-              <div className="text-[11px] font-bold text-zinc-400">{activeNavEntry.group}</div>
-              <div className="truncate text-[15px] font-extrabold text-zinc-950">{activeNavEntry.item.label}</div>
+              <div className="text-xs font-black text-zinc-900">{activeNavEntry.group}</div>
+              <div className="truncate text-[10px] font-semibold text-zinc-500">{activeNavEntry.item.label}</div>
             </div>
           </div>
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="hidden items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-1 shadow-inner shadow-zinc-950/[0.03] xl:flex">
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="hidden items-center gap-1 lg:flex">
               {TOP_SHORTCUTS.map(shortcut => (
                 <button
                   key={shortcut.id}
                   type="button"
                   onClick={() => handleTabChange(shortcut.id)}
-                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold transition-colors ${
+                  className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
                     activeTab === shortcut.id
-                      ? 'bg-white text-zinc-950 shadow-sm'
-                      : 'text-zinc-500 hover:bg-white hover:text-zinc-950'
+                      ? 'bg-violet-50 text-violet-700'
+                      : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
                   }`}
                 >
                   <shortcut.icon className="h-3.5 w-3.5" />
-                  {shortcut.label}
+                  {activeTab === 'jiuyouSpecs' && shortcut.id === 'bannerCrop' ? '返回 Banner 裁剪' : shortcut.label}
                 </button>
               ))}
             </div>
             <Button
               variant="outline"
               size="sm"
-              className="hidden h-9 rounded-lg border-zinc-200 bg-white text-xs shadow-sm lg:inline-flex"
+              className="hidden h-8 rounded-lg border-zinc-200 bg-white text-[11px] shadow-sm md:inline-flex"
               onClick={refreshAll}
             >
               <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
@@ -555,7 +549,7 @@ export default function WorkflowApp() {
             </Button>
             {batches.length > 0 ? (
               <Select value={currentBatchId} onValueChange={id => { setBannerSize(''); setCurrentBatchId(id) }}>
-                <SelectTrigger className="hidden in-[.banner-shell]:max-md:flex in-[.banner-shell]:max-md:max-w-[42vw] h-9 w-[280px] rounded-lg border-zinc-200 bg-white text-xs font-bold text-zinc-700 shadow-sm md:flex">
+                <SelectTrigger size="sm" aria-label="当前批次" title={currentBatch ? `${currentBatch.gameName} - ${currentBatch.batchName}` : undefined} className="w-[240px] max-w-[42vw] rounded-lg border-zinc-200 bg-white text-[11px] font-bold text-zinc-700 shadow-sm *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
                   <PackageOpen className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                   <SelectValue placeholder="选择批次" />
                 </SelectTrigger>
@@ -574,7 +568,7 @@ export default function WorkflowApp() {
               </div>
             )}
           </div>
-        </div>
+        </header>
         {activeTab === 'productionBoard' && (
           <ProductionBoardView
             onBatchChange={setCurrentBatchId}
@@ -635,6 +629,9 @@ export default function WorkflowApp() {
         )}
         {activeTab === 'imageConvert' && (
           <ImageFormatConverterView />
+        )}
+        {activeTab === 'jiuyouSpecs' && (
+          <JiuyouSpecValidator />
         )}
       </main>
     </div>

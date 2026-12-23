@@ -130,8 +130,9 @@ function getFileFormat(file: File) {
   return ext
 }
 
-async function readImageSize(file: File) {
+async function readImageSize(file: File, previews: Set<string>) {
   const url = URL.createObjectURL(file)
+  previews.add(url)
   try {
     const size = await new Promise<{ width: number; height: number }>((resolve, reject) => {
       const image = new Image()
@@ -141,6 +142,7 @@ async function readImageSize(file: File) {
     })
     return { ...size, url }
   } catch (error) {
+    previews.delete(url)
     URL.revokeObjectURL(url)
     throw error
   }
@@ -220,6 +222,15 @@ export default function JiuyouSpecValidator() {
   const [qqStatus, setQqStatus] = useState<QqStatus | null>(null)
   const [deliveryMessage, setDeliveryMessage] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const previews = useRef(new Set<string>())
+
+  useEffect(() => {
+    const urls = previews.current
+    return () => {
+      urls.forEach(url => URL.revokeObjectURL(url))
+      urls.clear()
+    }
+  }, [])
 
   const summary = useMemo(() => {
     const results = files.map(inspect)
@@ -251,7 +262,7 @@ export default function JiuyouSpecValidator() {
   const addFiles = async (incoming: FileList | File[]) => {
     const imageFiles = Array.from(incoming).filter(file => file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name))
     const checked = await Promise.all(imageFiles.map(async file => {
-      const { width, height, url } = await readImageSize(file)
+      const { width, height, url } = await readImageSize(file, previews.current)
       return {
         id: `${file.name}-${file.size}-${file.lastModified}-${Math.random()}`,
         file,
@@ -267,7 +278,10 @@ export default function JiuyouSpecValidator() {
   }
 
   const clearAll = () => {
-    files.forEach(file => URL.revokeObjectURL(file.url))
+    files.forEach(file => {
+      previews.current.delete(file.url)
+      URL.revokeObjectURL(file.url)
+    })
     setFiles([])
     setDeliveryMessage('')
   }
@@ -275,7 +289,10 @@ export default function JiuyouSpecValidator() {
   const removeFile = (id: string) => {
     setFiles(current => {
       const target = current.find(item => item.id === id)
-      if (target) URL.revokeObjectURL(target.url)
+      if (target) {
+        previews.current.delete(target.url)
+        URL.revokeObjectURL(target.url)
+      }
       return current.filter(item => item.id !== id)
     })
     setDeliveryMessage('')
@@ -521,7 +538,10 @@ export default function JiuyouSpecValidator() {
         }}
         className={`rounded-2xl border-2 border-dashed p-7 text-center transition ${dragging ? 'border-violet-500 bg-violet-50' : 'border-zinc-300 bg-white'}`}
       >
-        <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={event => event.target.files && void addFiles(event.target.files)} />
+        <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={event => {
+          if (event.target.files) void addFiles(event.target.files)
+          event.target.value = ''
+        }} />
         <Upload className="mx-auto h-8 w-8 text-violet-600" />
         <div className="mt-2 text-sm font-black text-zinc-900">把九游成品图拖到这里，一次可验收多张</div>
         <div className="mt-1 text-xs font-semibold text-zinc-500">系统读取原图 naturalWidth / naturalHeight，不按比例近似，必须像素完全一致</div>
