@@ -9,7 +9,6 @@ const SIDEBAR_GROUPS = [
   {
     label: '总览',
     items: [
-      ['dashboard', '工作台'],
       ['productionBoard', '生产看板'],
       ['sizeWorkflow', '按尺寸生产'],
     ],
@@ -19,7 +18,6 @@ const SIDEBAR_GROUPS = [
     items: [
       ['specs', '素材规格库'],
       ['categorize', '智能归类'],
-      ['digest', '需求消化'],
       ['tasks', '任务生成器'],
       ['acceptance', '素材验收'],
       ['assetTransit', '素材中转站'],
@@ -89,7 +87,7 @@ function JiuyouShell() {
             <div key={group.label} className="mb-4">
               <div className="mb-1 px-2 text-[10px] font-black text-zinc-400">{group.label}</div>
               <div className="space-y-1">
-                {group.items.map(([id, label]) => {
+                {group.items.map(([id, label]: readonly [string, string]) => {
                   const active = id === 'jiuyouSpecs'
                   return (
                     <button

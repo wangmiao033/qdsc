@@ -2,11 +2,11 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
-  Menu, LayoutDashboard, Database, ListChecks, ClipboardCheck, FileDown, FileUp,
+  Menu, Database, ListChecks, ClipboardCheck, FileDown, FileUp,
   Plus, Pencil, Trash2, Search, Filter, ChevronLeft, ChevronRight,
-  AlertTriangle, CheckCircle2, XCircle, Info, Copy, Check, Download,
-  Upload, Loader2, BarChart3, Clock, AlertOctagon, X, Layers, Zap, Target, ArrowRight, ArrowDown,
-  FileSearch, RefreshCw, FileText, ImagePlus, FileImage, Eye, ScrollText,
+  CheckCircle2, XCircle, Info, Copy, Check, Download,
+  Upload, Loader2, BarChart3, AlertOctagon, X, Layers, Zap, Target, ArrowRight, ArrowDown,
+  RefreshCw, ImagePlus, FileImage, Eye, ScrollText,
   Star, Settings, Crop, PlusCircle, Minus, Move, Maximize2, Ruler, Smartphone, PackageOpen, Sparkles
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -127,7 +127,6 @@ const NAV_GROUPS = [
   {
     label: '总览',
     items: [
-      { id: 'dashboard', label: '工作台', icon: LayoutDashboard },
       { id: 'productionBoard', label: '生产看板', icon: Zap },
       { id: 'sizeWorkflow', label: '按尺寸生产', icon: Ruler },
     ],
@@ -137,7 +136,6 @@ const NAV_GROUPS = [
     items: [
       { id: 'specs', label: '素材规格库', icon: Database },
       { id: 'categorize', label: '智能归类', icon: Layers },
-      { id: 'digest', label: '需求消化', icon: FileSearch },
       { id: 'tasks', label: '任务生成器', icon: ListChecks },
       { id: 'acceptance', label: '素材验收', icon: ClipboardCheck },
       { id: 'assetTransit', label: '素材中转站', icon: PackageOpen },
@@ -162,7 +160,9 @@ const NAV_GROUPS = [
   },
 ] as const
 
-const NAV_IDS = new Set(NAV_GROUPS.flatMap(group => group.items.map(item => item.id)))
+const DEFAULT_VIEW = 'productionBoard'
+const RETIRED_VIEWS = new Set(['dashboard', 'digest'])
+const NAV_IDS = new Set<string>(NAV_GROUPS.flatMap(group => group.items.map(item => item.id)))
 
 const TOP_SHORTCUTS = [
   { id: 'quickResize', label: '快速改图', icon: Zap },
@@ -172,16 +172,24 @@ const TOP_SHORTCUTS = [
 ] as const
 
 function getInitialViewFromBrowser() {
-  if (typeof window === 'undefined') return 'dashboard'
+  const url = new URL(window.location.href)
+  const requested = url.searchParams.get('view') || url.hash.slice(1)
+  let stored = ''
+  try {
+    stored = window.localStorage.getItem('qdsc_active_view') || ''
+    if (RETIRED_VIEWS.has(stored)) window.localStorage.removeItem('qdsc_active_view')
+  } catch {
+    // A direct link should still work if storage is disabled.
+  }
 
-  const params = new URLSearchParams(window.location.search)
-  const viewFromUrl = params.get('view') || window.location.hash.replace(/^#/, '')
-  if (NAV_IDS.has(viewFromUrl)) return viewFromUrl
-
-  const storedView = window.localStorage.getItem('qdsc_active_view') || ''
-  if (NAV_IDS.has(storedView)) return storedView
-
-  return 'dashboard'
+  if (RETIRED_VIEWS.has(requested)) {
+    url.searchParams.set('view', DEFAULT_VIEW)
+    if (RETIRED_VIEWS.has(url.hash.slice(1))) url.hash = ''
+    window.history.replaceState(window.history.state, '', url)
+    return DEFAULT_VIEW
+  }
+  if (NAV_IDS.has(requested)) return requested
+  return NAV_IDS.has(stored) ? stored : DEFAULT_VIEW
 }
 
 interface AcceptanceSessionSummary {
@@ -235,52 +243,6 @@ interface CategorizeData {
   }>
 }
 
-interface DigestResult {
-  summary: {
-    totalItems: number
-    uniqueAssets: number
-    uniqueSizes: number
-    newSizes: number
-    reusableSizes: number
-    scenes: string[]
-    channelName: string
-  }
-  items: Array<{
-    scene: string
-    location: string
-    name: string
-    width: number
-    height: number
-    format: string
-    maxSize: number
-    isRequired: boolean
-    priority: string
-    sizeText: string
-    remark: string
-    isNew: boolean
-    matchedExisting: Array<{ channel: string; name: string; width: number; height: number }>
-  }>
-  sizeAnalysis: {
-    newSizes: Array<{ width: number; height: number; usedBy: string[] }>
-    reusableSizes: Array<{ width: number; height: number; existingChannels: string[]; usedBy: string[] }>
-  }
-  actionPlan: Array<{
-    name: string
-    size: string
-    scenes: string[]
-    action: 'new' | 'resize' | 'reuse'
-    detail: string
-  }>
-  savedPercent: number
-}
-
-interface DashboardData {
-  batch: { id: string; gameName: string; batchName: string; status: string }
-  stats: { total: number; completed: number; error: number; pending: number; inProgress: number; missingRequired: number }
-  channelGroups: Record<string, { total: number; completed: number; error: number; pending: number; inProgress: number }>
-  recentAcceptance: Array<{ id: string; fileName: string; severity: string; message: string; createdAt: string }>
-}
-
 const emptySpecsData = { items: [] as MaterialSpec[], total: 0, channels: [] as string[] }
 const ADMIN_ACTION_HEADER = 'x-qdsc-admin-token'
 
@@ -332,449 +294,9 @@ function normalizeSpecsData(data: unknown): typeof emptySpecsData {
   }
 }
 
-// ========== Digest View ==========
-function DigestView() {
-  const [result, setResult] = useState<DigestResult | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [channelName, setChannelName] = useState('')
-  const [importing, setImporting] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [activeScene, setActiveScene] = useState('')
-  const { toast } = useToast()
-  const fileInputRef = useState<HTMLInputElement | null>(null)
-  const [fileInput, setFileInput] = useState<HTMLInputElement | null>(null)
-
-  const handleFile = async (file: File) => {
-    setLoading(true)
-    setError('')
-    setResult(null)
-    const fd = new FormData()
-    fd.append('file', file)
-    try {
-      const res = await fetch('/api/specs/digest', { method: 'POST', body: fd })
-      const data = await res.json()
-      if (data.error) {
-        setError(data.error)
-      } else {
-        setResult(data)
-        setChannelName(data.summary.channelName)
-        setActiveScene(data.summary.scenes[0] || '')
-      }
-    } catch {
-      setError('解析文件时出错')
-    }
-    setLoading(false)
-  }
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const file = e.dataTransfer.files[0]
-    if (file) handleFile(file)
-  }
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-  }
-
-  const handleImport = async () => {
-    if (!result) return
-    const name = channelName || result.summary.channelName
-    if (!name) {
-      toast({ title: '请输入渠道名称', variant: 'destructive' })
-      return
-    }
-    setImporting(true)
-    try {
-      const res = await fetch('/api/specs/digest/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelName: name, items: result.items }),
-      })
-      const data = await res.json()
-      if (data.error) {
-        toast({ title: '导入失败', description: data.error, variant: 'destructive' })
-      } else {
-        toast({ title: '导入成功', description: `新增 ${data.created} 条，跳过 ${data.skipped} 条` })
-      }
-    } catch {
-      toast({ title: '导入出错', variant: 'destructive' })
-    }
-    setImporting(false)
-  }
-
-  const handleDownloadTemplates = () => {
-    if (!result) return
-    const newSizes = result.sizeAnalysis.newSizes
-    for (const s of newSizes) {
-      const canvas = document.createElement('canvas')
-      canvas.width = s.width
-      canvas.height = s.height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) continue
-      ctx.fillStyle = '#f0f0f0'
-      ctx.fillRect(0, 0, s.width, s.height)
-      ctx.fillStyle = '#999'
-      const fontSize = Math.max(12, Math.min(s.width, s.height) / 15)
-      ctx.font = `${fontSize}px sans-serif`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(`${s.width} × ${s.height}`, s.width / 2, s.height / 2)
-      canvas.toBlob(blob => {
-        if (!blob) return
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `template_${s.width}x${s.height}.png`
-        a.click()
-        URL.revokeObjectURL(url)
-      }, 'image/png')
-    }
-    toast({ title: `正在下载 ${newSizes.length} 个模板` })
-  }
-
-  const handleCopyFileList = () => {
-    if (!result) return
-    const text = result.items.map((item, i) =>
-      `${i + 1}. ${item.name} (${item.width}x${item.height} ${item.format}) - ${item.location}${item.isNew ? ' [新尺寸]' : ' [可复用]'}${item.isRequired ? ' [必做]' : ''}`
-    ).join('\n')
-    navigator.clipboard.writeText(`📋 ${channelName || result.summary.channelName} 素材需求清单\n共 ${result.items.length} 项\n\n${text}`)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
-  const handleReUpload = () => {
-    setResult(null)
-    setError('')
-  }
-
-  // Upload view
-  if (!result && !loading && !error) {
-    return (
-      <div className="p-4 max-w-2xl mx-auto">
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold">需求消化</h2>
-          <p className="text-xs text-muted-foreground">上传渠道需求 Excel，快速分析新增与可复用素材</p>
-        </div>
-        <Card className="p-6">
-          <div
-            className="border-2 border-dashed rounded-lg p-12 text-center cursor-pointer hover:border-primary/50 hover:bg-muted/30 transition-colors"
-            onDrop={handleDrop}
-            onDragOver={handleDragOver}
-            onClick={() => fileInput?.click()}
-          >
-            <Upload className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
-            <div className="text-sm font-medium">拖拽 Excel 文件到此处，或点击上传</div>
-            <div className="text-xs text-muted-foreground mt-1">支持 .xlsx, .xls, .csv 格式</div>
-          </div>
-          <input
-            ref={setFileInput}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            className="hidden"
-            onChange={e => {
-              const f = e.target.files?.[0]
-              if (f) handleFile(f)
-              e.target.value = ''
-            }}
-          />
-          <div className="mt-4 space-y-2">
-            <div className="flex items-start gap-2 text-xs text-muted-foreground">
-              <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-              <span>系统将自动解析 Excel 中的素材需求，与现有规格库 (1332+ 条) 进行交叉比对，识别可复用尺寸和需新做的素材。</span>
-            </div>
-            <div className="flex items-start gap-2 text-xs text-muted-foreground">
-              <Zap className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-              <span>支持多 Sheet 解析、合并单元格、多尺寸行、优先级标注等复杂格式。</span>
-            </div>
-          </div>
-        </Card>
-      </div>
-    )
-  }
-
-  // Loading view
-  if (loading) {
-    return (
-      <div className="p-4 max-w-2xl mx-auto">
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold">需求消化</h2>
-          <p className="text-xs text-muted-foreground">正在解析文件...</p>
-        </div>
-        <Card className="p-12 text-center">
-          <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
-          <div className="text-sm mt-3 text-muted-foreground">智能分析中，请稍候...</div>
-        </Card>
-      </div>
-    )
-  }
-
-  // Error view
-  if (error) {
-    return (
-      <div className="p-4 max-w-2xl mx-auto">
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold">需求消化</h2>
-        </div>
-        <Card className="p-6 text-center">
-          <AlertTriangle className="h-8 w-8 mx-auto text-red-500" />
-          <div className="text-sm mt-3 text-red-600">{error}</div>
-          <Button variant="outline" size="sm" className="mt-4" onClick={handleReUpload}>重新上传</Button>
-        </Card>
-      </div>
-    )
-  }
-
-  if (!result) return null
-
-  const { summary, items, sizeAnalysis, actionPlan, savedPercent } = result
-  const filteredItems = activeScene ? items.filter(i => i.scene === activeScene) : items
-  const reuseCount = items.filter(i => !i.isNew).length
-
-  return (
-    <div className="p-4 space-y-4 max-w-7xl">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-lg font-semibold">需求消化分析</h2>
-          <p className="text-xs text-muted-foreground">
-            渠道: <span className="font-medium text-foreground">{summary.channelName}</span> · 共解析 {summary.scenes.length} 个场景
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={handleReUpload}>
-            <RefreshCw className="h-3.5 w-3.5 mr-1" />重新上传
-          </Button>
-        </div>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        {[
-          { label: '总素材项', value: summary.totalItems, icon: FileText, color: 'text-foreground' },
-          { label: '素材种类', value: summary.uniqueAssets, icon: Layers, color: 'text-foreground' },
-          { label: '可复用尺寸', value: summary.reusableSizes, icon: CheckCircle2, color: 'text-emerald-600' },
-          { label: '新尺寸', value: summary.newSizes, icon: AlertTriangle, color: 'text-red-600' },
-          { label: '工作量节省', value: `${savedPercent}%`, icon: Zap, color: 'text-amber-600' },
-        ].map(s => (
-          <Card key={s.label} className="p-3">
-            <div className="flex items-center gap-2">
-              <s.icon className={`h-4 w-4 ${s.color}`} />
-              <span className="text-xs text-muted-foreground">{s.label}</span>
-            </div>
-            <div className="text-2xl font-bold mt-1">{s.value}</div>
-          </Card>
-        ))}
-      </div>
-
-      {/* Scene Tabs */}
-      {summary.scenes.length > 1 && (
-        <Tabs value={activeScene} onValueChange={setActiveScene}>
-          <TabsList className="h-8">
-            <TabsTrigger value="" className="text-xs h-6 px-2">全部 ({items.length})</TabsTrigger>
-            {summary.scenes.map(scene => {
-              const count = items.filter(i => i.scene === scene).length
-              return <TabsTrigger key={scene} value={scene} className="text-xs h-6 px-2">{scene} ({count})</TabsTrigger>
-            })}
-          </TabsList>
-        </Tabs>
-      )}
-
-      {/* Per-scene asset table */}
-      <Card>
-        <CardHeader className="py-3 px-4">
-          <CardTitle className="text-sm">素材清单 {activeScene && <span className="text-muted-foreground font-normal">/ {activeScene}</span>}</CardTitle>
-        </CardHeader>
-        <CardContent className="px-4 pb-3">
-          <div className="max-h-96 overflow-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="text-xs h-8 w-24">素材名称</TableHead>
-                  <TableHead className="text-xs h-8 w-32">位置</TableHead>
-                  <TableHead className="text-xs h-8 w-28 text-center">尺寸</TableHead>
-                  <TableHead className="text-xs h-8 w-16 text-center">格式</TableHead>
-                  <TableHead className="text-xs h-8 w-14 text-center">必做</TableHead>
-                  <TableHead className="text-xs h-8 w-14 text-center">优先级</TableHead>
-                  <TableHead className="text-xs h-8">状态</TableHead>
-                  <TableHead className="text-xs h-8">备注</TableHead>
-                  <TableHead className="text-xs h-8 w-40">复用来源</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredItems.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground text-sm">暂无数据</TableCell>
-                  </TableRow>
-                ) : (
-                  filteredItems.map((item, idx) => (
-                    <TableRow key={`${item.scene}-${item.name}-${item.width}x${item.height}-${idx}`} className="text-xs">
-                      <TableCell className="py-1.5 font-medium">{item.name}</TableCell>
-                      <TableCell className="py-1.5 text-muted-foreground">{item.location}</TableCell>
-                      <TableCell className="py-1.5 text-center font-mono">
-                        {item.width}x{item.height}
-                        <Badge className={`ml-1 text-[9px] px-1 py-0 ${item.isNew ? 'bg-red-100 text-red-700 hover:bg-red-100' : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-100'}`}>
-                          {item.isNew ? '新' : '复用'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-1.5 text-center">
-                        <Badge variant="secondary" className="text-[10px] px-1.5">{item.format}</Badge>
-                      </TableCell>
-                      <TableCell className="py-1.5 text-center">
-                        {item.isRequired ? <Badge className="bg-emerald-100 text-emerald-700 text-[10px] px-1.5 hover:bg-emerald-100">必做</Badge> : <span className="text-muted-foreground">选做</span>}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-center">
-                        <PriorityBadge priority={item.priority} />
-                      </TableCell>
-                      <TableCell className="py-1.5 text-center">
-                        {item.maxSize > 0 && <span className="text-muted-foreground">{item.maxSize}KB</span>}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-muted-foreground max-w-24 truncate">{item.remark || '-'}</TableCell>
-                      <TableCell className="py-1.5">
-                        {item.matchedExisting.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {item.matchedExisting.slice(0, 3).map((m, i) => (
-                              <Badge key={i} variant="outline" className="text-[9px] px-1 py-0">
-                                {m.channel} · {m.name}
-                              </Badge>
-                            ))}
-                            {item.matchedExisting.length > 3 && (
-                              <span className="text-[9px] text-muted-foreground">+{item.matchedExisting.length - 3}</span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-red-500 text-[10px]">无匹配</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Size reuse analysis */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Reusable sizes */}
-        <Card>
-          <CardHeader className="py-3 px-4">
-            <CardTitle className="text-sm text-emerald-700">✅ 可直接复用 ({sizeAnalysis.reusableSizes.length})</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3">
-            <div className="max-h-60 overflow-auto space-y-2">
-              {sizeAnalysis.reusableSizes.length === 0 ? (
-                <div className="text-xs text-muted-foreground text-center py-4">无可复用尺寸</div>
-              ) : (
-                sizeAnalysis.reusableSizes.map(s => (
-                  <div key={`${s.width}x${s.height}`} className="flex items-center gap-2 text-xs p-2 rounded bg-emerald-50 dark:bg-emerald-950/20">
-                    <span className="font-mono font-medium w-24 shrink-0">{s.width}x{s.height}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-muted-foreground truncate">用于: {s.usedBy.join(', ')}</div>
-                      <div className="text-emerald-600 mt-0.5 truncate">已有渠道: {s.existingChannels.join(', ')}</div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* New sizes */}
-        <Card>
-          <CardHeader className="py-3 px-4">
-            <CardTitle className="text-sm text-red-700">🆕 需新建 ({sizeAnalysis.newSizes.length})</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3">
-            <div className="max-h-60 overflow-auto space-y-2">
-              {sizeAnalysis.newSizes.length === 0 ? (
-                <div className="text-xs text-muted-foreground text-center py-4">无新尺寸</div>
-              ) : (
-                sizeAnalysis.newSizes.map(s => (
-                  <div key={`${s.width}x${s.height}`} className="flex items-center gap-2 text-xs p-2 rounded bg-red-50 dark:bg-red-950/20">
-                    <span className="font-mono font-medium w-24 shrink-0">{s.width}x{s.height}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-muted-foreground truncate">用于: {s.usedBy.join(', ')}</div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Action Plan */}
-      <Card>
-        <CardHeader className="py-3 px-4">
-          <CardTitle className="text-sm">📋 执行计划</CardTitle>
-          <CardDescription className="text-xs">共 {actionPlan.length} 项 · 可复用 {actionPlan.filter(a => a.action === 'reuse').length} · 需缩放 {actionPlan.filter(a => a.action === 'resize').length} · 需新做 {actionPlan.filter(a => a.action === 'new').length}</CardDescription>
-        </CardHeader>
-        <CardContent className="px-4 pb-3">
-          <div className="max-h-64 overflow-auto space-y-1.5">
-            {actionPlan.map((plan, idx) => {
-              const actionConfig = {
-                new: { icon: '🆕', label: '需新做', cls: 'border-red-200 bg-red-50 dark:bg-red-950/20' },
-                resize: { icon: '🔄', label: '可缩放', cls: 'border-amber-200 bg-amber-50 dark:bg-amber-950/20' },
-                reuse: { icon: '✅', label: '可复用', cls: 'border-emerald-200 bg-emerald-50 dark:bg-emerald-950/20' },
-              }[plan.action]
-              return (
-                <div key={idx} className={`flex items-center gap-2 text-xs p-2 rounded border ${actionConfig.cls}`}>
-                  <span className="shrink-0">{actionConfig.icon}</span>
-                  <Badge variant="outline" className="text-[9px] px-1 py-0 shrink-0 w-12 justify-center">{actionConfig.label}</Badge>
-                  <span className="font-medium shrink-0 w-24 truncate">{plan.name}</span>
-                  <span className="font-mono text-muted-foreground shrink-0">{plan.size}</span>
-                  <span className="text-muted-foreground flex-1 truncate">{plan.detail}</span>
-                </div>
-              )
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Action Buttons */}
-      <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="space-y-2">
-            <Label className="text-xs font-medium">渠道名称</Label>
-            <Input
-              className="h-8 text-sm"
-              value={channelName}
-              onChange={e => setChannelName(e.target.value)}
-              placeholder={summary.channelName}
-            />
-            <Button size="sm" className="w-full" onClick={handleImport} disabled={importing}>
-              {importing ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Download className="h-4 w-4 mr-1" />}
-              {importing ? '导入中...' : '导入到规格库'}
-            </Button>
-            <p className="text-[10px] text-muted-foreground">将所有解析的素材导入为规格记录</p>
-          </div>
-          <div className="space-y-2">
-            <div className="h-5" />
-            <Button variant="outline" size="sm" className="w-full" onClick={handleDownloadTemplates} disabled={sizeAnalysis.newSizes.length === 0}>
-              <FileDown className="h-4 w-4 mr-1" />
-              下载空白模板 ({sizeAnalysis.newSizes.length} 个新尺寸)
-            </Button>
-            <p className="text-[10px] text-muted-foreground">生成所有新尺寸的空白 PNG 画布</p>
-          </div>
-          <div className="space-y-2">
-            <div className="h-5" />
-            <Button variant="outline" size="sm" className="w-full" onClick={handleCopyFileList}>
-              {copied ? <Check className="h-4 w-4 mr-1" /> : <Copy className="h-4 w-4 mr-1" />}
-              {copied ? '已复制' : '复制文件名清单'}
-            </Button>
-            <p className="text-[10px] text-muted-foreground">复制所有素材的命名清单到剪贴板</p>
-          </div>
-        </div>
-      </Card>
-    </div>
-  )
-}
-
 // ========== Main Page ==========
 export default function WorkflowApp() {
-  const [activeTab, setActiveTab] = useState('dashboard')
+  const [activeTab, setActiveTab] = useState('')
   const [navOpen, setNavOpen] = useState(false)
   const [batchReady, setBatchReady] = useState(false)
   const [bannerSize, setBannerSize] = useState('')
@@ -855,7 +377,7 @@ export default function WorkflowApp() {
     setActiveTab(view)
 
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem('qdsc_active_view', view)
+      try { window.localStorage.setItem('qdsc_active_view', view) } catch {}
       const url = new URL(window.location.href)
       url.searchParams.set('view', view)
       url.hash = ''
@@ -1053,14 +575,6 @@ export default function WorkflowApp() {
             )}
           </div>
         </div>
-        {activeTab === 'dashboard' && (
-          <DashboardView
-            batchId={currentBatchId}
-            batches={batches}
-            onBatchChange={setCurrentBatchId}
-            onRefresh={refreshAll}
-          />
-        )}
         {activeTab === 'productionBoard' && (
           <ProductionBoardView
             onBatchChange={setCurrentBatchId}
@@ -1085,9 +599,6 @@ export default function WorkflowApp() {
         )}
         {activeTab === 'categorize' && (
           <CategorizeView />
-        )}
-        {activeTab === 'digest' && (
-          <DigestView />
         )}
         {activeTab === 'tasks' && (
           <TasksView
@@ -1130,281 +641,6 @@ export default function WorkflowApp() {
   )
 }
 
-
-// ========== Dashboard View ==========
-function DashboardView({ batchId, batches, onBatchChange, onRefresh }: {
-  batchId: string
-  batches: Batch[]
-  onBatchChange: (id: string) => void
-  onRefresh: () => void
-}) {
-  const [data, setData] = useState<DashboardData | null>(null)
-  const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (!batchId) return
-    let cancelled = false
-    ;(async () => {
-      const res = await fetch(`/api/dashboard?batchId=${batchId}`)
-      const d = await res.json()
-      if (!cancelled) setData(d)
-    })()
-    return () => { cancelled = true }
-  }, [batchId])
-
-  const copyTaskList = async () => {
-    if (!data) return
-    const batch = await fetch(`/api/tasks?batchId=${batchId}`)
-    const tasks: TaskItem[] = await batch.json()
-    const text = tasks.map((t, i) =>
-      `${i + 1}. [${t.status}] ${t.specChannel} - ${t.specName} (${t.specWidth}x${t.specHeight} ${t.specFormat})`
-    ).join('\n')
-    await navigator.clipboard.writeText(
-      `📋 ${data.batch.gameName} - ${data.batch.batchName}\n总计: ${tasks.length} 项\n\n${text}`
-    )
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
-  if (!batchId || batches.length === 0) {
-    return (
-      <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center p-4">
-        <div className="w-full max-w-xl rounded-lg border border-zinc-200/90 bg-[#fbfcff] p-6 text-center shadow-[0_16px_42px_rgba(15,23,42,0.08)]">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-lg bg-zinc-950 text-white shadow-md shadow-zinc-950/15">
-            <ListChecks className="h-7 w-7" />
-          </div>
-          <h2 className="mt-5 text-xl font-extrabold text-zinc-950">暂无批次</h2>
-          <p className="mx-auto mt-2 max-w-sm text-sm font-medium leading-relaxed text-zinc-500">
-            请先在「任务生成器」中创建一个批次，创建后这里会显示任务总览、渠道进度和验收状态。
-          </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
-            <Button className="h-9 rounded-lg font-bold" onClick={() => onRefresh()}>
-              <RefreshCw className="mr-1.5 h-4 w-4" />
-              刷新
-            </Button>
-            <Button variant="outline" className="h-9 rounded-lg bg-white font-bold" onClick={() => onBatchChange(batches[0]?.id || '')} disabled={batches.length === 0}>
-              选择已有批次
-            </Button>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (!data) return <div className="p-6"><Loader2 className="h-6 w-6 animate-spin" /></div>
-
-  const { stats, channelGroups, recentAcceptance } = data
-  const completionRate = stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0
-  const inProgressCount = stats.inProgress || 0
-  const unresolvedCount = stats.pending + inProgressCount + stats.error
-  const nextStepText = stats.error > 0
-    ? `先处理 ${stats.error} 个异常任务`
-    : unresolvedCount > 0
-      ? `继续推进 ${unresolvedCount} 个待处理任务`
-      : '当前批次已全部完成'
-  const dashboardMetrics = [
-    {
-      label: '总任务',
-      value: stats.total,
-      icon: ListChecks,
-      color: 'text-zinc-900',
-      iconBg: 'bg-zinc-950 text-white',
-    },
-    {
-      label: '已完成',
-      value: stats.completed,
-      icon: CheckCircle2,
-      color: 'text-emerald-700',
-      iconBg: 'bg-emerald-100 text-emerald-700',
-    },
-    {
-      label: '制作中',
-      value: inProgressCount,
-      icon: Clock,
-      color: 'text-blue-700',
-      iconBg: 'bg-blue-100 text-blue-700',
-    },
-    {
-      label: '待制作',
-      value: stats.pending,
-      icon: Clock,
-      color: 'text-amber-700',
-      iconBg: 'bg-amber-100 text-amber-700',
-    },
-    {
-      label: '异常',
-      value: stats.error,
-      icon: AlertTriangle,
-      color: 'text-red-700',
-      iconBg: 'bg-red-100 text-red-700',
-    },
-  ]
-  const channelEntries = Object.entries(channelGroups)
-    .map(([channel, g]) => ({
-      channel,
-      ...g,
-      rate: g.total > 0 ? Math.round((g.completed / g.total) * 100) : 0,
-      openCount: g.pending + g.inProgress + g.error,
-    }))
-    .sort((a, b) =>
-      b.error - a.error ||
-      a.rate - b.rate ||
-      b.total - a.total ||
-      a.channel.localeCompare(b.channel, 'zh-CN')
-    )
-
-  return (
-    <div className="max-w-7xl space-y-4 p-3 sm:p-4">
-      <div className="rounded-lg border border-zinc-200/90 bg-[#fbfcff] p-4 shadow-[0_12px_32px_rgba(15,23,42,0.06)] sm:p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="border-zinc-200 bg-zinc-50 text-[10px] font-bold text-zinc-600">
-                当前批次
-              </Badge>
-              <Badge
-                variant="outline"
-                className={`text-[10px] font-bold ${
-                  stats.error > 0
-                    ? 'border-red-600/35 bg-red-50 text-red-700'
-                    : unresolvedCount > 0
-                      ? 'border-amber-600/35 bg-amber-50 text-amber-800'
-                      : 'border-emerald-600/35 bg-emerald-50 text-emerald-700'
-                }`}
-              >
-                {stats.error > 0 ? '有异常' : unresolvedCount > 0 ? '进行中' : '已完成'}
-              </Badge>
-            </div>
-            <h2 className="truncate text-xl font-extrabold tracking-tight text-zinc-950">
-              {data.batch.gameName} - {data.batch.batchName}
-            </h2>
-            <p className="mt-1 text-sm font-medium text-zinc-500">批次概览、进度追踪和验收风险集中查看</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" className="h-9 bg-white text-xs font-bold" onClick={copyTaskList}>
-              {copied ? <Check className="mr-1.5 h-4 w-4" /> : <Copy className="mr-1.5 h-4 w-4" />}
-              {copied ? '已复制' : '复制任务清单'}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 bg-white text-xs font-bold"
-              onClick={() => { setData(null); fetch('/api/dashboard?batchId=' + batchId).then(r => r.json()).then(d => setData(d)) }}
-            >
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              刷新
-            </Button>
-          </div>
-        </div>
-
-        <div className="mt-5 grid gap-3 xl:grid-cols-[minmax(0,1fr)_520px]">
-          <div className="rounded-lg border border-zinc-200 bg-white p-3 shadow-sm">
-            <div className="mb-2 flex items-center justify-between text-sm">
-              <span className="font-bold text-zinc-800">总体完成率</span>
-              <span className="font-mono text-lg font-bold text-zinc-950">{completionRate}%</span>
-            </div>
-            <Progress value={completionRate} className="h-2.5" />
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-500">
-              <span className="rounded-md bg-zinc-100 px-2 py-1 text-zinc-700">下一步</span>
-              <span>{nextStepText}</span>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 xl:grid-cols-5">
-            {dashboardMetrics.map(metric => (
-              <div key={metric.label} className="rounded-lg border border-zinc-200 bg-white p-3 shadow-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-zinc-500">{metric.label}</span>
-                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${metric.iconBg}`}>
-                    <metric.icon className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <div className={`mt-2 font-mono text-2xl font-extrabold tabular-nums ${metric.color}`}>
-                  {metric.value}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Channel Progress */}
-      <Card>
-        <CardHeader className="px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle className="text-sm">渠道推进队列</CardTitle>
-              <CardDescription className="mt-1 text-xs">按异常、低完成率和任务量排序，优先处理最需要推进的渠道</CardDescription>
-            </div>
-            <Badge variant="outline" className="bg-zinc-50 text-[10px] font-bold text-zinc-600">
-              {channelEntries.length} 个渠道
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="px-4 pb-3">
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {channelEntries.map(g => (
-              <div key={g.channel} className={`rounded-lg border bg-white p-3 shadow-sm ${
-                g.error > 0 ? 'border-red-200 ring-1 ring-red-100' : 'border-zinc-200'
-              }`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-extrabold text-zinc-950">{g.channel}</div>
-                    <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-bold">
-                      <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-600">总 {g.total}</span>
-                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">完成 {g.completed}</span>
-                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">待 {g.openCount}</span>
-                      {g.error > 0 && (
-                        <span className="rounded bg-red-50 px-1.5 py-0.5 text-red-700">异常 {g.error}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="font-mono text-sm font-extrabold text-zinc-900">{g.rate}%</div>
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <Progress value={g.rate} className="h-1.5 flex-1" />
-                  <span className="font-mono text-[11px] font-bold text-zinc-500">{g.completed}/{g.total}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Recent Acceptance */}
-      {recentAcceptance.length > 0 && (
-        <Card>
-          <CardHeader className="py-3 px-4">
-            <CardTitle className="text-sm">最近验收记录</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3">
-            <div className="max-h-60 overflow-y-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs h-8">文件名</TableHead>
-                    <TableHead className="text-xs h-8 w-20">级别</TableHead>
-                    <TableHead className="text-xs h-8">结果</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {recentAcceptance.map(r => (
-                    <TableRow key={r.id}>
-                      <TableCell className="text-xs py-2 font-mono">{r.fileName}</TableCell>
-                      <TableCell className="py-2">
-                        <SeverityBadge severity={r.severity} />
-                      </TableCell>
-                      <TableCell className="text-xs py-2 text-muted-foreground">{r.message}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-    </div>
-  )
-}
 
 // ========== Specs View ==========
 function SpecsView({ specsData, onRefresh }: {

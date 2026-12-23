@@ -712,7 +712,7 @@ export default function ProductionBoardView({
                   <span className="text-sm">
                     {readyCount === totalCount
                       ? '所有渠道规格已就绪，可以开始创建任务！'
-                      : `还有 ${totalCount - readyCount} 个渠道缺少规格数据，请先在「素材规格库」或「需求消化」中导入。`
+                      : `还有 ${totalCount - readyCount} 个渠道缺少规格数据，请先在「素材规格库」中导入。`
                     }
                   </span>
                 </div>
